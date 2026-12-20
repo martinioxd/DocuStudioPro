@@ -1,0 +1,154 @@
+# DocuStudio Pro
+
+Aplicación de escritorio portable para Windows que crea, edita y exporta documentos ejecutivos editables sin necesitar Office instalado.
+
+Escribes un brief, eliges enfoque, tono y paleta, y la app monta un documento con portada, secciones, tablas, gráficos y hojas de cálculo. Antes de exportar puedes retocarlo todo en un editor visual. La salida son archivos reales y editables: `.pptx`, `.docx`, `.xlsx` y `.pdf`.
+
+## Arranque rápido
+
+Requisitos: Windows 10/11 y [uv](https://docs.astral.sh/uv/) (gestiona Python 3.12 y las dependencias).
+
+```powershell
+uv sync
+uv run python main.py
+```
+
+La app arranca con un documento de ejemplo ya cargado para que puedas ver el editor y exportar sin escribir nada.
+
+Prueba automática (recorre todas las pantallas, genera, edita y exporta a `%TEMP%\docustudio_smoke`):
+
+```powershell
+uv run python main.py --smoke
+# o bien
+$env:DOCUSTUDIO_SMOKE="1"; uv run python main.py
+```
+
+Tests unitarios:
+
+```powershell
+uv run python -m unittest discover -s tests -v
+```
+
+## Las cinco pestañas
+
+| Pestaña | Qué hace |
+|---|---|
+| **Crear** | Brief (tema, audiencia, objetivo, contexto, autor, empresa, cliente), enfoque (presentación, informe, hoja de cálculo o paquete completo), tono, paleta o plantilla propia, número de secciones y motor de generación. |
+| **Editor** | Tarjetas plegables por sección: título, subtítulo, viñetas, cuerpo, idea clave, notas del orador, métricas, tabla, gráfico e imagen. Reordenar, duplicar, eliminar, añadir tipos de sección y aplicar el filtro Anti-IA. |
+| **Multimedia** | Insertar imágenes en la sección destino desde tres fuentes: extraer de archivos (PDF, PPTX, DOCX, XLSX), buscar fotos en Unsplash o Pexels y generar diagramas con Mermaid. |
+| **Excel** | Hojas con rejilla editable, fórmulas reales, formato de número por columna, filas de totales y gráfico nativo (barras, líneas, circular o anillos). |
+| **Exportar** | Un archivo por formato o el paquete completo de los cinco. Historial de la sesión con acceso directo a cada archivo y a su carpeta. |
+
+### Vista previa en vivo
+
+- Las secciones se editan en tarjetas: lo que cambias se refleja en todos los formatos al exportar.
+- La rejilla Excel muestra debajo de cada celda el resultado calculado con su formato (`1.200,00 €`, `35,0 %`…), también cuando hay error de fórmula.
+- El gráfico de cada sección y de cada hoja tiene vista previa PNG con la paleta del documento.
+
+## Generación: manual o con IA
+
+- **Manual** (por defecto): monta el documento con plantillas locales adaptadas al tono. No usa internet ni claves.
+- **Gemini, OpenAI o Groq**: se envía solo el brief al proveedor elegido y se pide una respuesta JSON que se normaliza al modelo interno. La clave se pega en la pestaña Crear; hay enlace directo para conseguir una gratis.
+
+Si un proveedor falla o devuelve algo inválido, la app muestra el error y no pierde el documento actual.
+
+## Filtro Anti-IA
+
+Se aplica siempre después de generar (también en modo manual) y se puede relanzar desde el Editor. Es determinista e idempotente:
+
+- Quita clichés y relleno («crucial», «potenciar», «robusto», «sinergia», «en el dinámico mundo actual», «cabe destacar»…).
+- Deja una idea por diapositiva y títulos orientados a resultados.
+- Limita las viñetas a 3 y a 8 palabras cada una.
+- Mueve el texto largo a Notas del Orador.
+- En el Editor se muestra una auditoría con los puntos que queden y un botón para corregirlos.
+
+El registro de cambios de la última pasada queda visible en la tarjeta de resultado y en el Editor.
+
+## Tonos y paletas
+
+Tonos: Simple/Directo, Profesional/Ejecutivo, Natural/Conversacional y Persuasivo (Pitch).
+
+Paletas: Ejecutivo Oscuro, Minimalista Editorial, Corporativo Azul y Financiero Verde.
+
+Plantilla propia: carga un `.pptx` o `.docx`. La app conserva estilos, patrones y configuración de página, vacía el contenido de ejemplo y deriva la paleta del tema XML de la plantilla para el resto de formatos. El `.pptx`/`.docx` exportado parte de tu plantilla.
+
+## Multimedia
+
+- **Extraer de archivos**: lee PDF, PPTX, DOCX y XLSX en local; saca imágenes (normalizadas a PNG/JPG en la sesión temporal) y tablas. Cada imagen se inserta con un clic en la sección destino; cada tabla se inserta como sección nueva o se aplica a la sección destino.
+- **Fotos web**: búsqueda en Unsplash o Pexels (requiere API Key gratuita). Se descargan sin marca de agua y solo se baja la foto grande al insertarla.
+- **Mermaid**: ejemplos incluidos y editor de código; el diagrama se renderiza con mermaid.ink y se inserta en la sección o como sección nueva a pantalla completa. Necesita conexión a internet.
+
+Los archivos extraídos se guardan en la carpeta temporal de la sesión y se borran al cerrar.
+
+## Excel: fórmulas y gráficos
+
+Las celdas que empiezan por `=` se exportan como fórmulas nativas de Excel. La sintaxis es la internacional de Excel (Excel en español las muestra como SUMA, PROMEDIO…):
+
+| Elemento | Ejemplos |
+|---|---|
+| Funciones | `SUM`, `AVERAGE` (o `AVG`), `MIN`, `MAX`, `COUNT`, `IFERROR` |
+| Operadores | `+`, `-`, `*`, `/`, `^`, paréntesis, comparaciones |
+| Referencias | `B2`, rangos `B2:B7`, referencias absolutas `$B$2` |
+| Ejemplos | `=SUM(B2:B7)`, `=B2*C2`, `=IFERROR(F2/D2,0)`, `=AVERAGE(D2:D7)` |
+
+- Totales: la casilla junto al número de fila marca la fila como total (se resalta, queda fuera de los gráficos y se exporta con estilo de total).
+- Formato por columna: texto, número, moneda €, porcentaje o entero. Se aplica en la vista previa, en Excel como formato nativo y en Word/PDF.
+- Gráficos: se crean desde la propia hoja, se recalculan con las fórmulas y se exportan como gráfico nativo de Excel (en Word/PDF y PowerPoint como imagen).
+- Al abrir el `.xlsx`, Excel recalcula todo (`fullCalcOnLoad`).
+
+## Prueba de fórmulas
+
+Para quien quiera validar la app:
+
+1. Abre la pestaña Excel y crea una hoja con columnas `Concepto`, `Enero`, `Febrero`, `Total`.
+2. Escribe importes en `Enero` y `Febrero`. Marca `Total` en la fila de totales y escribe en su celda de importes `=SUM(B2:C2)`.
+3. Comprueba que debajo de la celda aparece el resultado con formato de moneda.
+4. Crea un gráfico con la columna `Total` como serie y elige `Concepto` como eje de categorías.
+5. Exporta el `.xlsx` y ábrelo en Excel: las fórmulas siguen activas y el gráfico es nativo.
+
+## Formatos de exportación
+
+| Formato | Contenido |
+|---|---|
+| `.pptx` | Presentación 16:9 con portada, diseños variados (viñetas, imagen, métricas, tabla, gráfico, cita, cierre), tablas nativas, gráficos nativos y notas del orador. |
+| `.docx` | Informe A4 con portada, índice, secciones, tablas, métricas, imágenes, gráficos y cabecera/pie. |
+| `.xlsx` | Libro con una pestaña por hoja, fórmulas reales, formatos de número, filas de totales, autofiltro, formato condicional y gráficos nativos. Si el documento no tiene hojas, crea una hoja «Resumen» con el contenido. |
+| `.pdf` informe | A4 con portada a color, índice, secciones, tablas, gráficos e imágenes. |
+| `.pdf` diapositivas | 16:9 con la misma narrativa que el `.pptx`. |
+
+Los `.pptx` y `.docx` se abren y editan en PowerPoint/Word/LibreOffice. Los PDF se generan con ReportLab, sin Office.
+
+## Privacidad
+
+- **API Keys**: viven en memoria (RAM) durante la sesión. Solo se guardan en `%APPDATA%\DocuStudioPro\settings.json` si marcas «Recordar en este PC»; al desmarcar se borran del disco.
+- **Temporales**: todo el material intermedio (imágenes extraídas, miniaturas, gráficos PNG) vive en `%TEMP%\DocuStudioPro\sesion_<id>` y se borra al cerrar la app y al arrancar la siguiente (limpieza de sesiones viejas).
+- **Cerrar y Borrar App**: cierra la app, borra la sesión temporal y, si estás usando el ejecutable empaquetado, lanza un `.bat` en segundo plano que elimina el propio `.exe` y su carpeta `_internal`. En modo desarrollo (`uv run python main.py`) no toca ningún archivo del proyecto.
+- Los archivos exportados van a las rutas que elijas y no se borran nunca.
+
+## Datos y limitaciones
+
+- Multimedia adjunta **imágenes y tablas**, no vídeo ni audio.
+- La búsqueda de fotos y Mermaid necesitan internet y claves propias en el caso de Unsplash/Pexels.
+- Los gráficos de PowerPoint y Excel son nativos y editables; en Word y PDF se insertan como PNG para no depender de Office.
+- En la rejilla Excel las funciones disponibles son las de la tabla anterior; cualquier fórmula más compleja se puede escribir directamente en Excel después de exportar (se conserva el texto tal cual).
+- La generación con IA se ha probado en su integración y manejo de errores; el modo manual no necesita red ni claves.
+
+## Estructura del proyecto
+
+```
+main.py                  Interfaz Flet (Crear, Editor, Multimedia, Excel, Exportar) y modo smoke
+core/models.py           DocumentModel, Section, SheetModel, TableData, ChartSpec, Brief
+core/ai_engine.py        Generación manual/IA, documentos en blanco, hojas por defecto, nombres de archivo
+core/anti_ia.py          Filtro determinista y auditoría anti-IA
+core/palettes.py         4 paletas, variante de impresión y paleta derivada de plantillas
+core/media_extractor.py  Extracción local, Unsplash/Pexels, Mermaid, normalización de imágenes
+core/formula_eval.py     Evaluador de fórmulas y formato de valores para la interfaz
+core/charts.py           Resolución de datos y render PNG de gráficos
+core/pptx_builder.py     Exportador .pptx y secciones efectivas compartidas
+core/docx_builder.py     Exportador .docx
+core/xlsx_builder.py     Exportador .xlsx con fórmulas y gráficos nativos
+core/pdf_exporter.py     Exportador PDF (informe A4 y diapositivas 16:9)
+core/privacy.py          Sesión temporal, claves opcionales y autodestrucción del .exe
+ARCHITECTURE.md          Diagramas de arquitectura y flujo
+MEMORY.md                Registro breve de cambios del proyecto
+```
