@@ -256,6 +256,8 @@ class Section:
     body: str = ""
     callout: str = ""
     notes: str = ""
+    code: str = ""
+    code_lang: str = ""
     image: str | None = None
     image_caption: str = ""
     table: TableData | None = None
@@ -301,6 +303,8 @@ class Section:
             body=_text(self.body),
             callout=_text(self.callout),
             notes=_text(self.notes),
+            code=_text(self.code).rstrip(),
+            code_lang=_text(self.code_lang).strip().lower(),
             image=image,
             image_caption=_text(self.image_caption),
             table=table,
@@ -319,6 +323,8 @@ class Section:
             "body": self.body,
             "callout": self.callout,
             "notes": self.notes,
+            "code": self.code,
+            "code_lang": self.code_lang,
             "image": self.image,
             "image_caption": self.image_caption,
             "table": self.table.to_dict() if self.table else None,
@@ -340,6 +346,8 @@ class Section:
             body=_text(data.get("body")),
             callout=_text(data.get("callout")),
             notes=_text(data.get("notes")),
+            code=_text(data.get("code")),
+            code_lang=_text(data.get("code_lang")),
             image=data.get("image"),
             image_caption=_text(data.get("image_caption")),
             table=TableData.from_dict(data.get("table")),

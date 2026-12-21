@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 from core import anti_ia
+from core.markdown_parser import InputParseError, parse_universal_input
 from core.models import Brief, DocumentModel, slugify_filename
 from core.palettes import get_palette
 
@@ -75,6 +76,8 @@ __all__ = [
     "default_model",
     "export_filename",
     "generate",
+    "generate_from_input",
+    "json_template_example",
     "palette_name_for",
     "template_kind_from_path",
 ]
@@ -120,6 +123,24 @@ def generate(
 def apply_anti_ia(doc: DocumentModel) -> list[str]:
     """Atajo para relanzar el filtro Anti-IA desde la interfaz."""
     return anti_ia.apply_anti_ia(doc)
+
+
+def json_template_example() -> str:
+    """Devuelve la plantilla JSON compatible para pegar en el cuadro universal."""
+    return _JSON_SCHEMA_EXAMPLE
+
+
+def generate_from_input(raw_text: str, brief: Brief | None = None) -> DocumentModel:
+    """Genera un DocumentModel 100% local a partir de texto libre, Markdown o JSON."""
+    active_brief = (brief or Brief()).normalized()
+    try:
+        doc = parse_universal_input(raw_text, active_brief)
+    except InputParseError as exc:
+        raise AIEngineError(str(exc)) from exc
+    doc.template_path = active_brief.template_path
+    doc.template_kind = active_brief.template_kind or template_kind_from_path(active_brief.template_path)
+    doc.filter_log = anti_ia.apply_anti_ia(doc)
+    return doc
 
 
 def export_filename(doc: DocumentModel, extension: str, suffix: str = "") -> str:

@@ -29,7 +29,7 @@ from reportlab.platypus import (
 from core.charts import render_chart_png, resolve_sheet_chart
 from core.formula_eval import cell_display, evaluate_sheet
 from core.models import ChartSpec, DocumentModel, Section, SheetModel, TableData
-from core.palettes import Palette, print_palette
+from core.palettes import Palette, get_style, print_palette
 from core.pdf.styles import (
     _apply_min_widths,
     _c,
@@ -144,13 +144,13 @@ def _report_section_flowables(
     kind = section.kind
     if kind == "cover":
         return items
-    title = _safe(section.title or ("Cierre" if kind == "closing" else "Secci├│n"))
-    items.append(
-        Paragraph(
-            f'<font color="{pp.accent}">{number:02d}&nbsp;&nbsp;&nbsp;</font>{_markup(section.title or "Secci├│n")}',
-            body["h"],
-        )
-    )
+    active_style = get_style(doc.palette)
+    title = _safe(section.title or ("Cierre" if kind == "closing" else "Sección"))
+    if active_style.numbered_sections:
+        heading_markup = f'<font color="{pp.accent}">{number}.</font> {_markup(section.title or "Sección")}'
+    else:
+        heading_markup = f'<font color="{pp.accent}">{number:02d}&nbsp;&nbsp;&nbsp;</font>{_markup(section.title or "Sección")}'
+    items.append(Paragraph(heading_markup, body["h"]))
     items.append(HRFlowable(width="100%", thickness=1.1, color=_c(pp.accent), spaceBefore=2, spaceAfter=9))
     if section.subtitle:
         items.append(Paragraph(_markup(section.subtitle), body["sub"]))
@@ -216,6 +216,10 @@ def _report_section_flowables(
         for para in paragraphs:
             items.append(Paragraph(_markup(para), body["body"]))
 
+    # Bloque de código
+    if section.code.strip():
+        items.append(_report_code_block(section.code, section.code_lang, pp, body, avail))
+
     # Tabla
     if section.table and section.table.headers:
         t, total_rows = _report_table(section.table, pp, body, avail)
@@ -248,6 +252,44 @@ def _report_section_flowables(
         items.append(_report_callout(section.callout, pp, body, avail))
     items.append(Spacer(1, 8))
     return items
+
+
+def _report_code_block(
+    code: str,
+    code_lang: str,
+    pp: Palette,
+    body: dict[str, ParagraphStyle],
+    avail: float,
+) -> Table:
+    from reportlab.platypus import Preformatted
+
+    mono_style = ParagraphStyle(
+        "DocuCode",
+        parent=body["body"],
+        fontName="Courier",
+        fontSize=8.3,
+        leading=11.0,
+        textColor=_c(pp.text),
+    )
+    rows: list[list[Any]] = []
+    if code_lang:
+        rows.append([Paragraph(f'<font color="{pp.accent}"><b>{_markup(code_lang.upper())}</b></font>', body["caption"])])
+    rows.append([Preformatted(code.rstrip(), mono_style)])
+    t = Table(rows, colWidths=[avail])
+    t.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), _c(pp.surface)),
+                ("LINEBEFORE", (0, 0), (0, -1), 2.4, _c(pp.primary)),
+                ("BOX", (0, 0), (-1, -1), 0.5, _c(pp.border)),
+                ("LEFTPADDING", (0, 0), (-1, -1), 10),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+                ("TOPPADDING", (0, 0), (-1, -1), 6),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+            ]
+        )
+    )
+    return t
 
 
 def _report_callout(text: str, pp: Palette, body: dict[str, ParagraphStyle], avail: float) -> Table:

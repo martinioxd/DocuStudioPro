@@ -574,8 +574,34 @@ def _slide_content(prs, doc: DocumentModel, section: Section, palette: Palette, 
     bottom = 5.92 if section.callout else 6.86
     has_bullets = bool(section.bullets)
     has_body = bool(section.body.strip())
+    has_code = bool(section.code.strip())
 
-    if has_bullets:
+    if has_code:
+        code_top = top + 0.1
+        if has_bullets or has_body:
+            upper_h = min(2.0, (bottom - top) * 0.44)
+            if has_bullets:
+                _bullets_block(slide, section.bullets, palette, ML, top + 0.05, CONTENT_W, top + upper_h)
+            elif has_body:
+                _body_block(slide, section.body, palette, ML, top + 0.05, CONTENT_W, upper_h, base_size=15)
+            code_top = top + upper_h + 0.16
+        code_h = max(1.2, bottom - code_top)
+        _rect(slide, ML, code_top, CONTENT_W, code_h, palette.surface, line=palette.border, rounded=True)
+        _rect(slide, ML, code_top + 0.12, 0.07, code_h - 0.24, palette.primary)
+        mono = getattr(palette, "mono_font", "Consolas") or "Consolas"
+        label = f"[{section.code_lang.upper()}]\n" if section.code_lang else ""
+        _add_text(
+            slide,
+            ML + 0.24,
+            code_top + 0.14,
+            CONTENT_W - 0.44,
+            code_h - 0.28,
+            label + section.code.strip(),
+            12.5,
+            palette.text,
+            mono,
+        )
+    elif has_bullets:
         body_h = 0.0
         if has_body and (bottom - top) > 2.4:
             body_h = min(1.05, (bottom - top) * 0.3)

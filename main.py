@@ -64,10 +64,13 @@ from core.models import (
     TableData,
     new_id,
 )
+from core.markdown_parser import InputParseError, extract_text_from_file
 from core.palettes import (
+    EDITORIAL_STYLES,
     PALETTES,
     Palette,
     get_palette,
+    get_style,
     mix,
     normalize_hex,
     palette_from_office_template,
@@ -210,12 +213,14 @@ EMPTY_FORM: dict[str, str] = {
     "audience": "",
     "objective": "",
     "context": "",
+    "universal_input": "",
+    "output_priority": "pdf_slides",
     "author": "",
     "company": "",
     "client": "",
     "tone": "ejecutivo",
-    "focus": "pack",
-    "palette": "Corporativo Azul",
+    "focus": "presentation",
+    "palette": "Informe Técnico / Ing. Informática",
     "num_sections": "7",
     "provider": "manual",
     "model": "",
@@ -229,12 +234,14 @@ DEMO_FORM: dict[str, str] = {
     "audience": "dirección general",
     "objective": "reducir un 30% el tiempo de gestión de inventario",
     "context": "",
+    "universal_input": "",
+    "output_priority": "pdf_slides",
     "author": "",
     "company": "",
     "client": "",
     "tone": "ejecutivo",
-    "focus": "pack",
-    "palette": "Corporativo Azul",
+    "focus": "presentation",
+    "palette": "Informe Técnico / Ing. Informática",
     "num_sections": "7",
     "provider": "manual",
     "model": "",
@@ -369,10 +376,12 @@ class App:
         self._section_ui: dict[str, tuple[ft.Column, ft.IconButton, ft.Container]] = {}
 
         self.form: dict[str, str] = dict(EMPTY_FORM)
+        self.show_advanced_create: bool = False
+        self.last_direct_export_path: str = ""
         self.doc: DocumentModel = DocumentModel(
             title="Documento sin título",
-            palette="Corporativo Azul",
-            focus="pack",
+            palette="Informe Técnico / Ing. Informática",
+            focus="presentation",
         )
         self._init_selection()
 
@@ -1149,228 +1158,365 @@ class App:
             return palette_from_office_template(path)
         return None
 
+    def style_tile(self, style: Any, selected: bool, on_click: Any) -> ft.Container:
+        U = self.U
+        pal = style.palette
+        swatches = ft.Row(
+            [
+                ft.Container(width=18, height=12, bgcolor=normalize_hex(c), border_radius=4, border=ft.Border.all(1, U["border"]))
+                for c in (pal.bg, pal.primary, pal.accent, pal.surface)
+            ],
+            spacing=3,
+        )
+        is_featured = style.key in ("informe_tecnico", "pitch_defensa")
+        badge_bg = self.tint(U["primary"], 0.85) if is_featured else U["surface"]
+        badge_color = U["primary"] if is_featured else U["muted"]
+        return ft.Container(
+            width=265,
+            padding=12,
+            border_radius=12,
+            bgcolor=self.tint(U["primary"], 0.90) if selected else U["surface_alt"],
+            border=ft.Border.all(2 if selected else 1, U["primary"] if selected else U["border"]),
+            on_click=on_click,
+            content=ft.Column(
+                [
+                    ft.Row(
+                        [
+                            swatches,
+                            ft.Container(
+                                padding=ft.Padding.symmetric(horizontal=7, vertical=2),
+                                border_radius=999,
+                                bgcolor=badge_bg,
+                                content=ft.Text(style.badge, size=10, weight=ft.FontWeight.W_600, color=badge_color),
+                            ),
+                        ],
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    ),
+                    ft.Text(style.name, size=12.5, weight=ft.FontWeight.BOLD, color=U["text"]),
+                    ft.Text(style.description, size=11, color=U["muted"], max_lines=2, overflow=ft.TextOverflow.ELLIPSIS),
+                ],
+                spacing=4,
+            ),
+        )
+
+    def set_output_priority(self, key: str) -> None:
+        self.form["output_priority"] = key
+        focus_map = {
+            "pdf_slides": "presentation",
+            "pdf_report": "report",
+            "pptx": "presentation",
+            "docx": "report",
+            "pack": "pack",
+        }
+        self.form["focus"] = focus_map.get(key, "pack")
+        self.render()
+
+    def toggle_advanced_create(self, e: Any = None) -> None:
+        self.show_advanced_create = not self.show_advanced_create
+        self.render()
+
+    async def copy_json_template(self, e: Any = None) -> None:
+        tpl = ai_engine.json_template_example()
+        try:
+            await self.page.set_clipboard(tpl)
+            self.notify("Plantilla JSON copiada al portapapeles. Pégala en el cuadro para editarla.", "ok")
+        except Exception:
+            self.form["universal_input"] = tpl
+            self.notify("Plantilla JSON cargada directamente en el cuadro.", "info")
+
+    async def pick_universal_file(self, e: Any = None) -> None:
+        try:
+            files = await self.file_picker.pick_files(
+                dialog_title="Sube un archivo (.md, .txt, .json, .docx, .pdf)",
+                file_type=ft.FilePickerFileType.CUSTOM,
+                allowed_extensions=["md", "txt", "json", "docx", "pdf"],
+                allow_multiple=False,
+            )
+        except Exception as exc:
+            self.notify(f"No se pudo abrir el selector de archivos: {str(exc)[:140]}", "error")
+            return
+        if not files:
+            return
+        picked = files[0]
+        path = getattr(picked, "path", None)
+        if not path:
+            self.notify("No se obtuvo la ruta del archivo seleccionado.", "error")
+            return
+        try:
+            extracted = await asyncio.to_thread(extract_text_from_file, path)
+        except InputParseError as exc:
+            self.notify(str(exc), "error")
+            return
+        except Exception as exc:
+            self.notify(f"No se pudo leer el archivo: {str(exc)[:160]}", "error")
+            return
+        self.form["universal_input"] = extracted
+        self.notify(f"Archivo cargado localmente ({os.path.basename(path)}). Listo para generar o exportar.", "ok")
+
     def build_crear(self) -> list[Any]:
         U = self.U
         f = self.form
         controls: list[Any] = [
             self.page_header(
                 "Crear documento",
-                "Cuenta qué necesitas y DocuStudio monta una primera versión editable. Sin registro y sin nube obligatoria.",
+                "Suite 100% offline: escribe apuntes, pega Markdown/JSON o sube un archivo local para generar y exportar al instante.",
             )
         ]
 
-        # 1 · Brief
-        brief_card = self.card(
-            ft.Column(
-                [
-                    self._card_title("1", "Brief del documento", "Lo que escribas aquí guía el título, las secciones y los ejemplos."),
-                    self.text_field(
-                        "Tema o asunto *",
-                        f["topic"],
-                        self._form_set("topic"),
-                        hint="Ej.: Plataforma de inventarios para pymes",
-                        on_submit=lambda e: self.page.run_task(self.generate),
-                    ),
-                    ft.Row(
-                        [
-                            self.text_field("Título (opcional)", f["title"], self._form_set("title"), hint="Si lo dejas vacío, se propone uno", expand=1),
-                            self.text_field("Audiencia", f["audience"], self._form_set("audience"), hint="Ej.: dirección general", expand=1),
-                        ],
-                        spacing=12,
-                    ),
-                    self.text_field(
-                        "Objetivo o resultado esperado",
-                        f["objective"],
-                        self._form_set("objective"),
-                        hint="Ej.: reducir un 30% el tiempo de gestión",
-                    ),
-                    self.text_field(
-                        "Contexto adicional (opcional)",
-                        f["context"],
-                        self._form_set("context"),
-                        hint="Datos, restricciones, plazos o cualquier detalle que deba aparecer",
-                        multiline=True,
-                        min_lines=2,
-                        max_lines=4,
-                    ),
-                    ft.Row(
-                        [
-                            self.text_field("Autor", f["author"], self._form_set("author"), hint="Tu nombre", expand=1),
-                            self.text_field("Empresa", f["company"], self._form_set("company"), hint="Organización", expand=1),
-                            self.text_field("Cliente", f["client"], self._form_set("client"), hint="Para quién es", expand=1),
-                        ],
-                        spacing=12,
-                    ),
-                ],
-                spacing=12,
+        # 1 · Salida prioritaria
+        output_options = [
+            ("pdf_slides", "PDF Diapositivas (16:9)", "Listo para proyectar", ft.Icons.SLIDESHOW),
+            ("pdf_report", "PDF Informe (A4)", "Listo para entregar", ft.Icons.PICTURE_AS_PDF),
+            ("pptx", "Presentación (.pptx)", "Editable sin Office", ft.Icons.CAST_FOR_EDUCATION),
+            ("docx", "Informe (.docx)", "Documento Word editable", ft.Icons.DESCRIPTION),
+            ("pack", "Paquete completo", "PDF + PPTX + DOCX + XLSX", ft.Icons.AUTO_STORIES),
+        ]
+        out_priority = f.get("output_priority", "pdf_slides")
+        priority_tiles = [
+            self.choice_tile(
+                label,
+                desc,
+                icon,
+                out_priority == key,
+                lambda e, k=key: self.set_output_priority(k),
+            )
+            for key, label, desc, icon in output_options
+        ]
+        controls.append(
+            self.card(
+                ft.Column(
+                    [
+                        self._card_title("1", "Salida prioritaria", "Elige qué formato quieres obtener listo para usar."),
+                        ft.Row(priority_tiles, wrap=True, spacing=10, run_spacing=10),
+                    ],
+                    spacing=10,
+                )
             )
         )
-        controls.append(brief_card)
 
-        # 2 · Enfoque, tono y paleta
-        focus_controls = [
-            self.choice_tile(
-                FOCUS_LABELS[key],
-                FOCUS_DESCRIPTIONS[key],
-                {
-                    "presentation": ft.Icons.SLIDESHOW,
-                    "report": ft.Icons.DESCRIPTION,
-                    "spreadsheet": ft.Icons.TABLE_CHART,
-                    "pack": ft.Icons.AUTO_STORIES,
-                }.get(key, ft.Icons.DESCRIPTION),
-                f["focus"] == key,
-                lambda e, k=key: self.set_focus(k),
-            )
-            for key in FOCUS_OPTIONS
-        ]
-        tone_controls = [
-            self.choice_tile(
-                TONE_LABELS[key],
-                TONE_DESCRIPTIONS[key],
-                {
-                    "simple": ft.Icons.SHORT_TEXT,
-                    "ejecutivo": ft.Icons.VERIFIED_USER,
-                    "natural": ft.Icons.FORMAT_QUOTE,
-                    "persuasivo": ft.Icons.ROCKET_LAUNCH,
-                }.get(key, ft.Icons.EDIT_NOTE),
-                f["tone"] == key,
-                lambda e, k=key: self.set_tone(k),
-            )
-            for key in TONES
-        ]
-        template_path = f.get("template_path", "")
+        # 2 · 8 Estilos Editoriales Profesionales
         derived = self.derived_palette()
-        template_row_children: list[Any] = [
-            self.btn("Cargar plantilla .pptx / .docx", ft.Icons.UPLOAD_FILE, lambda e: self.page.run_task(self.pick_template), "outline"),
-            ft.Text("Opcional: usa estilos y colores de tu propia plantilla.", size=11.5, color=U["muted"]),
-        ]
-        if template_path:
-            template_row_children = [
-                ft.Container(
-                    bgcolor=U["surface_alt"],
-                    border_radius=10,
-                    padding=ft.Padding.symmetric(horizontal=10, vertical=6),
-                    border=ft.Border.all(1, U["border"]),
-                    content=ft.Row(
-                        [
-                            ft.Icon(ft.Icons.ATTACH_FILE, size=16, color=U["primary"]),
-                            ft.Text(
-                                f"Plantilla: {os.path.basename(template_path)}",
-                                size=12,
-                                color=U["text"],
-                                max_lines=1,
-                                overflow=ft.TextOverflow.ELLIPSIS,
-                                width=300,
-                            ),
-                        ],
-                        spacing=6,
-                    ),
-                ),
-                self.btn("Quitar plantilla", ft.Icons.CLOSE, self.clear_template, "text"),
-            ]
-
-        palette_tiles = [
-            self.palette_tile(
-                pal,
-                derived is None and get_palette(f["palette"]).key == pal.key,
-                lambda e, name=pal.name: self.set_form_palette(name),
+        style_tiles = [
+            self.style_tile(
+                st,
+                derived is None and get_style(f.get("palette")).key == st.key,
+                lambda e, name=st.name: self.set_form_palette(name),
             )
-            for pal in PALETTES
+            for st in EDITORIAL_STYLES
         ]
-        derived_block: list[Any] = []
-        if template_path and derived is not None:
-            swatches = ft.Row(
-                [
-                    ft.Container(width=26, height=20, bgcolor=normalize_hex(color), border_radius=6, border=ft.Border.all(1, U["border"]))
-                    for color in (derived.bg, derived.surface, derived.primary, derived.accent, derived.text)
-                ],
-                spacing=5,
-            )
-            derived_block = [
-                ft.Container(
-                    bgcolor=U["surface_alt"],
-                    border_radius=12,
-                    padding=12,
-                    border=ft.Border.all(1, U["border"]),
-                    content=ft.Column(
-                        [
-                            ft.Row(
-                                [
-                                    ft.Icon(ft.Icons.PALETTE, size=18, color=U["primary"]),
-                                    ft.Text(f"Paleta derivada de la plantilla: {derived.name}", size=12.5, weight=ft.FontWeight.W_600, color=U["text"], expand=True),
-                                    swatches,
-                                ],
-                                spacing=8,
-                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                            ),
-                            ft.Text(
-                                "Los archivos .pptx/.docx/.pdf/.xlsx usarán estos colores y tipografías de la plantilla."
-                                if f.get("template_kind") == "pptx"
-                                else "La plantilla Word se usa para estilos en el .docx y también aporta su paleta al resto de formatos.",
-                                size=11,
-                                color=U["muted"],
-                            ),
-                        ],
-                        spacing=6,
-                    ),
+        controls.append(
+            self.card(
+                ft.Column(
+                    [
+                        self._card_title("2", "Estilo editorial profesional", "8 acabados listos para proyectar o entregar sin editar en Office."),
+                        ft.Row(style_tiles, wrap=True, spacing=10, run_spacing=10),
+                    ],
+                    spacing=10,
                 )
-            ]
+            )
+        )
 
-        style_card = self.card(
+        # 3 · Entrada Universal Flexible 100% Local
+        universal_card = self.card(
             ft.Column(
                 [
-                    self._card_title("2", "Enfoque, tono y paleta", "Puedes cambiarlos después en el Editor y al regenerar."),
-                    self.sub_label("¿Qué necesitas?"),
-                    ft.Row(focus_controls, wrap=True, spacing=10, run_spacing=10),
-                    ft.Container(height=2),
-                    self.sub_label("Tono de redacción"),
-                    ft.Row(tone_controls, wrap=True, spacing=10, run_spacing=10),
-                    ft.Container(height=2),
-                    self.sub_label("Paleta visual"),
-                    ft.Row(palette_tiles, wrap=True, spacing=10, run_spacing=10),
-                    ft.Row([self.text_field("Secciones o diapositivas (aprox.)", "", None, expand=1)] if False else [
-                        self.dropdown(
-                            "Número de secciones",
-                            [(str(n), f"{n} secciones") for n in (3, 4, 5, 6, 7, 8, 9, 10, 12)],
-                            str(f.get("num_sections", "7")),
-                            self._form_set("num_sections"),
-                            width=210,
+                    self._card_title(
+                        "3",
+                        "Contenido del documento (100% local)",
+                        "Escribe a mano, pega Markdown (# título, ## sección, ```código```, |tabla|, > cita) o pega JSON.",
+                    ),
+                    self.text_field(
+                        "Texto libre, Markdown o JSON",
+                        f.get("universal_input", ""),
+                        self._form_set("universal_input"),
+                        hint=(
+                            "Ejemplo rápido:\n"
+                            "# Arquitectura del Sistema\n"
+                            "## Resumen Técnico\n"
+                            "- Backend offline en Python\n"
+                            "```python\nprint('100% local')\n```"
                         ),
-                        ft.Container(expand=True),
-                    ], spacing=12, vertical_alignment=ft.CrossAxisAlignment.END),
-                    ft.Row(template_row_children, spacing=10, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                    *derived_block,
+                        multiline=True,
+                        min_lines=7,
+                        max_lines=14,
+                    ),
+                    ft.Row(
+                        [
+                            self.btn(
+                                "Subir archivo (.md/.txt/.json/.docx/.pdf)",
+                                ft.Icons.UPLOAD_FILE,
+                                lambda e: self.page.run_task(self.pick_universal_file),
+                                "tonal",
+                            ),
+                            self.btn(
+                                "Copiar plantilla JSON",
+                                ft.Icons.COPY_ALL,
+                                lambda e: self.page.run_task(self.copy_json_template),
+                                "outline",
+                            ),
+                        ],
+                        spacing=10,
+                        wrap=True,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
                 ],
                 spacing=10,
             )
         )
-        controls.append(style_card)
+        controls.append(universal_card)
 
-        # 3 · Motor
-        provider = f.get("provider", "manual")
-        provider_pills = Row = ft.Row(
-            [
-                self.pill(PROVIDERS[key], provider == key, lambda e, k=key: self.set_provider(k))
-                for key in PROVIDERS
-            ],
-            wrap=True,
-            spacing=8,
-            run_spacing=8,
-        )
-        motor_children: list[Any] = [
-            self._card_title("3", "Motor de generación", "Manual funciona sin internet. Con IA se envía solo el brief al proveedor elegido."),
-            provider_pills,
-        ]
-        if provider != "manual":
-            motor_children.extend(
+        # 4 · Acciones directas
+        disabled = bool(self.busy)
+        direct_export_banner: list[Any] = []
+        if self.last_direct_export_path:
+            direct_export_banner = [
+                ft.Container(
+                    bgcolor=self.tint(U["success"], 0.88),
+                    border_radius=10,
+                    padding=10,
+                    border=ft.Border.all(1, U["success"]),
+                    content=ft.Row(
+                        [
+                            ft.Icon(ft.Icons.CHECK_CIRCLE, size=18, color=U["success"]),
+                            ft.Text(
+                                f"Exportado: {self.last_direct_export_path}",
+                                size=12,
+                                color=U["text"],
+                                expand=True,
+                                selectable=True,
+                            ),
+                            self.btn("Abrir carpeta", ft.Icons.FOLDER_OPEN, self.open_last_export_folder, "outline"),
+                        ],
+                        spacing=8,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                )
+            ]
+
+        actions = self.card(
+            ft.Column(
                 [
+                    ft.Row(
+                        [
+                            self.btn(
+                                "Generar y Revisar en Editor",
+                                ft.Icons.EDIT_DOCUMENT,
+                                lambda e: self.page.run_task(self.generate),
+                                "primary",
+                                disabled=disabled,
+                            ),
+                            self.btn(
+                                "Exportar PDF / Archivo ahora",
+                                ft.Icons.DOWNLOAD_DONE,
+                                lambda e: self.page.run_task(self.export_now),
+                                "tonal",
+                                disabled=disabled,
+                            ),
+                            self.btn(
+                                "Vaciar todo",
+                                ft.Icons.DELETE_SWEEP,
+                                self.reset_all_blank,
+                                "outline_danger",
+                                disabled=disabled,
+                            ),
+                        ],
+                        spacing=10,
+                        wrap=True,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    *direct_export_banner,
+                ],
+                spacing=10,
+            ),
+            bg=U["surface"],
+        )
+        controls.append(actions)
+
+        # Panel plegable cerrado por defecto (campos secundarios y API keys opcionales)
+        provider = f.get("provider", "manual")
+        template_path = f.get("template_path", "")
+        adv_children: list[Any] = []
+        if self.show_advanced_create:
+            tone_controls = [
+                self.choice_tile(
+                    TONE_LABELS[key],
+                    TONE_DESCRIPTIONS[key],
+                    {
+                        "simple": ft.Icons.SHORT_TEXT,
+                        "ejecutivo": ft.Icons.VERIFIED_USER,
+                        "natural": ft.Icons.FORMAT_QUOTE,
+                        "persuasivo": ft.Icons.ROCKET_LAUNCH,
+                    }.get(key, ft.Icons.EDIT_NOTE),
+                    f["tone"] == key,
+                    lambda e, k=key: self.set_tone(k),
+                )
+                for key in TONES
+            ]
+            provider_pills = ft.Row(
+                [
+                    self.pill(PROVIDERS[key], provider == key, lambda e, k=key: self.set_provider(k))
+                    for key in PROVIDERS
+                ],
+                wrap=True,
+                spacing=8,
+                run_spacing=8,
+            )
+            adv_children = [
+                ft.Divider(height=1, color=U["border"]),
+                ft.Row(
+                    [
+                        self.text_field("Autor", f["author"], self._form_set("author"), hint="Tu nombre", expand=1),
+                        self.text_field("Carrera / Empresa", f["company"], self._form_set("company"), hint="Organización o asignatura", expand=1),
+                        self.text_field("Cliente / Docente", f["client"], self._form_set("client"), hint="Para quién es", expand=1),
+                    ],
+                    spacing=12,
+                ),
+                ft.Row(
+                    [
+                        self.text_field("Título (opcional)", f["title"], self._form_set("title"), hint="Sobrescribe el título detectado", expand=1),
+                        self.text_field("Tema rápido (si no pegas texto arriba)", f["topic"], self._form_set("topic"), hint="Ej.: Sistema de inventarios", expand=1),
+                    ],
+                    spacing=12,
+                ),
+                ft.Row(
+                    [
+                        self.text_field("Audiencia", f["audience"], self._form_set("audience"), hint="Ej.: dirección / comité", expand=1),
+                        self.text_field("Objetivo", f["objective"], self._form_set("objective"), hint="Resultado esperado", expand=1),
+                    ],
+                    spacing=12,
+                ),
+                self.sub_label("Tono (para generación por tema)"),
+                ft.Row(tone_controls, wrap=True, spacing=10, run_spacing=10),
+                ft.Row(
+                    [
+                        self.btn("Cargar plantilla .pptx / .docx", ft.Icons.UPLOAD_FILE, lambda e: self.page.run_task(self.pick_template), "outline"),
+                        ft.Text(
+                            f"Plantilla activa: {os.path.basename(template_path)}" if template_path else "Opcional: usa colores/estilos de tu propia plantilla Office.",
+                            size=11.5,
+                            color=U["muted"],
+                        ),
+                        *(
+                            [self.btn("Quitar plantilla", ft.Icons.CLOSE, self.clear_template, "text")]
+                            if template_path
+                            else []
+                        ),
+                    ],
+                    spacing=10,
+                    wrap=True,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                self.sub_label("Motor IA opcional (solo si no pegas contenido local)"),
+                provider_pills,
+            ]
+            if provider != "manual":
+                adv_children.append(
                     ft.Row(
                         [
                             self.text_field(
                                 f"API Key de {PROVIDERS[provider]}",
                                 self.keys.get(provider, ""),
                                 self._key_change(provider),
-                                hint="Pega aquí tu clave; no se muestra en pantalla",
+                                hint="Solo en RAM",
                                 password=True,
                                 on_blur=self._key_blur(provider),
                                 expand=2,
@@ -1384,69 +1530,42 @@ class App:
                             ),
                         ],
                         spacing=12,
-                    ),
-                    ft.Row(
-                        [
-                            self.btn("Conseguir API Key gratis", ft.Icons.OPEN_IN_NEW, lambda e, url=API_KEY_URLS.get(provider, ""): self.open_url(url), "text"),
-                            ft.Checkbox(
-                                label="Recordar en este PC",
-                                value=self.remember_keys,
-                                on_change=self.on_toggle_remember,
-                                active_color=U["primary"],
-                                label_style=ft.TextStyle(size=12, color=U["text"]),
-                            ),
-                            ft.Text("Sin marcar, la clave solo vive en memoria.", size=11, color=U["muted"]),
-                        ],
-                        spacing=10,
-                        wrap=True,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    ),
-                ]
-            )
-        else:
-            motor_children.append(
-                ft.Container(
-                    bgcolor=U["surface_alt"],
-                    border_radius=12,
-                    padding=12,
-                    content=ft.Text(
-                        "Modo manual: monta el documento con plantillas locales por tono, sin enviar nada a internet. "
-                        "Elige Gemini, OpenAI o Groq si prefieres redacción con IA (la clave se guarda solo en RAM).",
-                        size=12,
-                        color=U["muted"],
-                    ),
+                    )
+                )
+
+        controls.append(
+            self.card(
+                ft.Column(
+                    [
+                        ft.Row(
+                            [
+                                ft.Icon(
+                                    ft.Icons.EXPAND_LESS if self.show_advanced_create else ft.Icons.EXPAND_MORE,
+                                    color=U["primary"],
+                                ),
+                                ft.Text(
+                                    "Opciones avanzadas (autor, carrera/empresa, plantilla y APIs opcionales)",
+                                    size=13,
+                                    weight=ft.FontWeight.W_600,
+                                    color=U["text"],
+                                    expand=True,
+                                ),
+                                self.btn(
+                                    "Ocultar" if self.show_advanced_create else "Mostrar",
+                                    None,
+                                    self.toggle_advanced_create,
+                                    "text",
+                                ),
+                            ],
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                        *adv_children,
+                    ],
+                    spacing=10,
                 )
             )
-        controls.append(self.card(ft.Column(motor_children, spacing=10)))
-
-        # Acciones
-        disabled = bool(self.busy)
-        actions = self.card(
-            ft.Column(
-                [
-                    ft.Row(
-                        [
-                            self.btn("Generar documento", ft.Icons.AUTO_AWESOME, lambda e: self.page.run_task(self.generate), "primary", disabled=disabled),
-                            self.btn("Crear en blanco", ft.Icons.NOTE_ADD, lambda e: self.page.run_task(self.generate, True), "tonal", disabled=disabled),
-                            self.btn("Vaciar todo", ft.Icons.DELETE_SWEEP, self.reset_all_blank, "outline_danger", disabled=disabled),
-                        ],
-                        spacing=10,
-                        wrap=True,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    ),
-                    ft.Text(
-                        "Al generar se aplica siempre el filtro Anti-IA: sin clichés, una idea por sección y viñetas de 8 palabras como máximo.",
-                        size=11.5,
-                        color=U["muted"],
-                    ),
-                ],
-                spacing=8,
-            ),
-            bg=U["surface"],
         )
-        controls.append(actions)
 
-        # Resultado actual
         controls.append(self.build_result_card())
         return controls
 
@@ -1588,17 +1707,18 @@ class App:
             children.append(ft.Text("Filtro Anti-IA: sin cambios necesarios.", size=11.5, color=U["success"]))
         return self.card(ft.Column(children, spacing=8))
 
-    async def generate(self, blank: bool = False) -> None:
-        if self.busy:
-            return
+    async def _build_doc_from_form(self, blank: bool = False) -> DocumentModel | None:
         brief = self.form_brief()
-        if not brief.topic.strip():
-            self.notify("Escribe el tema del documento para poder generar.", "error")
-            return
-        provider = "manual" if blank else self.form.get("provider", "manual")
+        raw_input = (self.form.get("universal_input") or "").strip()
+        if not raw_input and not brief.topic.strip():
+            self.notify("Escribe contenido, pega Markdown/JSON, sube un archivo o indica un tema en Opciones avanzadas.", "error")
+            return None
+        provider = "manual" if (blank or raw_input) else self.form.get("provider", "manual")
         key = self.keys.get(provider, "")
         if blank:
             self.busy = "Creando versión en blanco..."
+        elif raw_input:
+            self.busy = "Procesando entrada local..."
         elif provider == "manual":
             self.busy = "Montando el documento..."
         else:
@@ -1609,6 +1729,8 @@ class App:
         try:
             if blank:
                 doc = await asyncio.to_thread(ai_engine.create_blank_document, brief)
+            elif raw_input:
+                doc = await asyncio.to_thread(ai_engine.generate_from_input, raw_input, brief)
             else:
                 doc = await asyncio.to_thread(
                     ai_engine.generate,
@@ -1620,13 +1742,21 @@ class App:
         except AIEngineError as exc:
             self.busy = None
             self.notify(str(exc), "error")
-            return
+            return None
         except Exception as exc:
             self.busy = None
             self.notify(f"No se pudo generar el documento: {str(exc)[:220]}", "error")
-            return
+            return None
         self.busy = None
         self.set_document(doc)
+        return doc
+
+    async def generate(self, blank: bool = False) -> None:
+        if self.busy:
+            return
+        doc = await self._build_doc_from_form(blank=blank)
+        if doc is None:
+            return
         self.nav = "editor"
         stats = self.doc.stats()
         msg = f"Documento listo: {stats['sections']} secciones · {stats['sheets']} hojas."
@@ -1634,6 +1764,32 @@ class App:
             n = len(self.doc.filter_log)
             msg += f" El filtro Anti-IA ajustó {n} {'frase' if n == 1 else 'frases'}."
         self.notify(msg, "ok")
+
+    async def export_now(self, e: Any = None) -> None:
+        if self.busy:
+            return
+        raw_input = (self.form.get("universal_input") or "").strip()
+        if raw_input or self.form.get("topic", "").strip():
+            doc = await self._build_doc_from_form(blank=False)
+            if doc is None:
+                return
+        out_dir = Path.home() / "Documents" / "DocuStudioPro"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        priority = self.form.get("output_priority", "pdf_slides")
+        targets = ["pdf_slides", "pdf_report", "pptx", "docx"] if priority == "pack" else [priority]
+        last_out = ""
+        for fmt in targets:
+            if fmt not in EXPORT_FORMATS:
+                continue
+            meta = EXPORT_FORMATS[fmt]
+            fname = export_filename(self.doc, meta["ext"], meta["suffix"])
+            dest = str(out_dir / fname)
+            ok = await self.export_to(fmt, dest, notify=False)
+            if ok:
+                last_out = dest
+        if last_out:
+            self.last_direct_export_path = last_out
+            self.notify(f"Exportación directa lista en: {last_out}", "ok")
 
     # -- Editor visual --------------------------------------------------------
 
@@ -1708,11 +1864,11 @@ class App:
             self.btn("Aplicar filtro Anti-IA", ft.Icons.AUTO_FIX_HIGH, self.run_anti_ia, "tonal", disabled=bool(self.busy)),
             self.btn("Vaciar secciones", ft.Icons.DELETE_SWEEP, self.clear_all_sections, "outline_danger", disabled=bool(self.busy) or not doc.sections),
             self.dropdown(
-                "Paleta del documento",
-                [(p.name, p.name) for p in PALETTES],
+                "Estilo editorial",
+                [(s.name, s.name) for s in EDITORIAL_STYLES] + [(p.name, p.name) for p in PALETTES],
                 get_palette(doc.palette).name,
                 self.on_editor_palette,
-                width=230,
+                width=260,
             ),
         ]
         toolbar_children: list[Any] = [

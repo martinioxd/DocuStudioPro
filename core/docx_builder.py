@@ -25,7 +25,7 @@ from docx.shared import Cm, Pt, RGBColor
 from core.charts import render_chart_png, resolve_sheet_chart
 from core.formula_eval import cell_display, evaluate_sheet
 from core.models import DocumentModel, Section, SheetModel, TableData
-from core.palettes import Palette, get_palette, print_palette, resolve_document_palette
+from core.palettes import EditorialStyle, Palette, get_palette, get_style, print_palette, resolve_document_palette
 from core.pptx_builder import effective_sections
 
 PAGE_W_CM = 17.0  # ancho útil A4 con márgenes de 2 cm
@@ -520,7 +520,14 @@ def _add_toc(document, doc: DocumentModel, pp: Palette, entries: list[tuple[str,
 # ---------------------------------------------------------------------------
 
 
-def _add_section_heading(document, title: str, pp: Palette, page_break: bool = False, number: int | None = None) -> None:
+def _add_section_heading(
+    document,
+    title: str,
+    pp: Palette,
+    page_break: bool = False,
+    number: int | None = None,
+    style: EditorialStyle | None = None,
+) -> None:
     p = document.add_paragraph()
     pf = p.paragraph_format
     pf.space_before = Pt(6 if page_break else 14)
@@ -528,12 +535,53 @@ def _add_section_heading(document, title: str, pp: Palette, page_break: bool = F
     pf.keep_with_next = True
     pf.page_break_before = page_break
     pf.line_spacing = 1.04
-    if number is not None:
-        run = p.add_run(f"{number:02d}   ")
-        _style_run(run, 17, pp.accent, pp.title_font, bold=True)
-    run = p.add_run(title or "Sección")
-    _style_run(run, 17.5, pp.primary, pp.title_font, bold=True)
+    base_title = title or "Sección"
+    if number is not None and style and style.numbered_sections:
+        run = p.add_run(f"{number}. {base_title}")
+        _style_run(run, 17.5, pp.primary, pp.title_font, bold=True)
+    else:
+        if number is not None:
+            prefix = f"{number:02d}   "
+            size = 20 if (style and style.swiss_big_numbers) else 17
+            run = p.add_run(prefix)
+            _style_run(run, size, pp.accent, pp.title_font, bold=True)
+        run = p.add_run(base_title)
+        _style_run(run, 17.5, pp.primary, pp.title_font, bold=True)
     _para_bottom_border(p, pp.border, sz=8, space=5)
+
+
+def _add_code_block(document, code: str, code_lang: str, pp: Palette, style: EditorialStyle) -> None:
+    if not (code or "").strip():
+        return
+    _spacer(document, 3)
+    table = document.add_table(rows=1, cols=1)
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    _set_col_widths(table, [CONTENT_W])
+    cell = table.cell(0, 0)
+    bg = "#F1F5F9" if style.key in ("informe_tecnico", "ejecutivo_corporativo", "minimalista_blanco") else pp.surface
+    _shade_cell(cell, bg)
+    _cell_margins(cell, top=0.16, left=0.25, bottom=0.16, right=0.25)
+    _cell_borders(
+        cell,
+        top=("single", pp.border, 6),
+        left=("single", pp.primary, 18),
+        bottom=("single", pp.border, 6),
+        right=("single", pp.border, 6),
+    )
+    runs: list[tuple[str, float, str, bool, bool]] = []
+    if code_lang:
+        runs.append((f"[{code_lang.upper()}]\n", 8.0, pp.accent, True, False))
+    p = cell.paragraphs[0]
+    p.paragraph_format.space_before = Pt(0)
+    p.paragraph_format.space_after = Pt(0)
+    p.paragraph_format.line_spacing = 1.12
+    mono_font = getattr(pp, "mono_font", "Consolas") or "Consolas"
+    if code_lang:
+        r_lang = p.add_run(f"{code_lang.upper()}\n")
+        _style_run(r_lang, 8.0, pp.accent, pp.body_font, bold=True)
+    r_code = p.add_run(code.rstrip())
+    _style_run(r_code, 9.0, pp.text, mono_font, bold=False)
+    _spacer(document, 4)
 
 
 def _add_metrics(document, metrics: list[dict[str, str]], pp: Palette) -> None:
@@ -785,12 +833,14 @@ def _render_section(
     number: int,
     page_break: bool,
     index: int,
+    style: EditorialStyle | None = None,
 ) -> None:
+    active_style = style or get_style(doc.palette)
     kind = section.kind
     if kind == "cover":
         return
     title = section.title or ("Cierre" if kind == "closing" else "Sección")
-    _add_section_heading(document, title, pp, page_break=page_break, number=number)
+    _add_section_heading(document, title, pp, page_break=page_break, number=number, style=active_style)
     if section.subtitle:
         _para(document, section.subtitle, 10.8, pp.muted, pp.body_font, italic=True, space_after=8, keep_with_next=True)
 
@@ -803,7 +853,12 @@ def _render_section(
         _add_callout(document, section.callout, pp)
         return
 
-    has_special = bool(section.metrics or (section.table and section.table.headers) or (section.chart and section.chart.series))
+    has_special = bool(
+        section.metrics
+        or (section.table and section.table.headers)
+        or (section.chart and section.chart.series)
+        or section.code.strip()
+    )
     if section.image and os.path.exists(section.image):
         _add_section_image(document, section.image, section.image_caption, pp)
     if section.metrics:
@@ -812,6 +867,8 @@ def _render_section(
         _add_bullets(document, section.bullets, pp)
     if section.body.strip():
         _add_body(document, section.body, pp)
+    if section.code.strip():
+        _add_code_block(document, section.code, section.code_lang, pp, active_style)
     if section.table and section.table.headers:
         _add_data_table(document, section.table, pp)
     if section.chart and section.chart.series:
@@ -1011,6 +1068,7 @@ def build_docx(doc_model: DocumentModel, out_path: str, session_dir: str | Path 
     if toc_entries:
         _add_toc(document, doc, pp, toc_entries)
 
+    active_style = get_style(doc.palette)
     number = 0
     first_after_toc = True
     for idx, section in enumerate(body_sections, start=1):
@@ -1025,6 +1083,7 @@ def build_docx(doc_model: DocumentModel, out_path: str, session_dir: str | Path 
             number,
             page_break=False,
             index=idx,
+            style=active_style,
         )
         first_after_toc = False
 

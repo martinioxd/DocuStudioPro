@@ -151,7 +151,21 @@ def _pdf_slide_content(canv, doc: DocumentModel, section: Section, palette: Pale
     _fill_rect(canv, 0, 0, SLIDE_W, SLIDE_H, palette.bg)
     top = _pdf_slide_header(canv, section, palette)
     bottom = 429.0 if section.callout else 493.0
-    if section.bullets:
+    if section.code.strip():
+        code_top = top + 6
+        if section.bullets or section.body.strip():
+            upper_h = min(135.0, (bottom - top) * 0.42)
+            if section.bullets:
+                _pdf_slide_bullets(canv, section.bullets, palette, ML, top + 4, CW, top + upper_h, base_size=14.5)
+            elif section.body.strip():
+                _pdf_slide_body(canv, section.body, palette, ML, top + 4, CW, upper_h, base_size=12.5)
+            code_top = top + upper_h + 12
+        code_h = max(90.0, bottom - code_top)
+        _round_rect(canv, ML, code_top, CW, code_h, palette.surface, radius=8, stroke=palette.border, line_width=0.7)
+        _fill_rect(canv, ML, code_top + 8, 5, code_h - 16, palette.primary)
+        code_lines = section.code.strip().splitlines()[:14]
+        _draw_lines(canv, ML + 18, code_top + 14, code_lines, "Courier", 10.0, palette.text, leading=1.22, max_w=CW - 36)
+    elif section.bullets:
         body_h = 0.0
         if section.body.strip() and (bottom - top) > 175:
             body_h = min(76.0, (bottom - top) * 0.3)
