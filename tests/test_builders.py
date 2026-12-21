@@ -1,21 +1,18 @@
-"""Tests del núcleo de DocuStudio Pro (sin interfaz ni llamadas a internet).
+"""Tests de builders (PPTX, DOCX, XLSX, PDF), paletas y extracción multimedia.
 
 Ejecutar con:
-    uv run python -m unittest discover -s tests -v
+    uv run python -m unittest tests/test_builders.py -v
 """
 
 from __future__ import annotations
 
-import os
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
-from core import ai_engine, anti_ia, docx_builder, media_extractor, pdf_exporter, pptx_builder, privacy, xlsx_builder
-from core.formula_eval import cell_display, col_to_index, evaluate_sheet, index_to_col
-from core.models import Brief, ChartSpec, DocumentModel, Section, SheetModel
+from core import ai_engine, docx_builder, media_extractor, pdf_exporter, pptx_builder, xlsx_builder
+from core.models import Brief, ChartSpec, DocumentModel, Section
 from core.palettes import PALETTES, get_palette, mix, normalize_hex, palette_from_office_template
 
 
@@ -31,179 +28,6 @@ def demo_brief(**overrides: object) -> Brief:
     )
     data.update(overrides)
     return Brief(**data)  # type: ignore[arg-type]
-
-
-class AntiIATests(unittest.TestCase):
-    def test_clean_text_quita_cliches(self) -> None:
-        dirty = "Es crucial potenciar sinergias robustas en el dinámico mundo actual"
-        cleaned = anti_ia.clean_text(dirty)
-        self.assertTrue(cleaned)
-        self.assertEqual(anti_ia.find_banned(cleaned), [])
-        for term in ("crucial", "potenciar", "robustas", "sinergias"):
-            self.assertNotIn(term, cleaned.lower())
-
-    def test_apply_anti_ia_es_idempotente_y_deja_auditoria_limpia(self) -> None:
-        doc = ai_engine.generate(demo_brief())
-        section = next(s for s in doc.sections if s.kind == "content")
-        section.title = "Es crucial potenciar sinergias robustas"
-        section.bullets = [
-            "Esta es una viñeta larguísima con muchísimas palabras que nadie va a leer en una diapositiva jamás de los jamases",
-            "Segunda idea",
-            "Tercera idea",
-            "Cuarta idea sobrante",
-            "Quinta idea sobrante",
-        ]
-        first = ai_engine.apply_anti_ia(doc)
-        self.assertTrue(first)
-        self.assertEqual(anti_ia.find_banned(section.title), [])
-        self.assertLessEqual(len(section.bullets), anti_ia.MAX_BULLETS)
-        for bullet in section.bullets:
-            self.assertLessEqual(len(bullet.split()), anti_ia.MAX_BULLET_WORDS)
-        second = ai_engine.apply_anti_ia(doc)
-        self.assertEqual(second, [])
-        self.assertEqual(anti_ia.audit_document(doc), [])
-
-    def test_documento_manual_sale_limpio(self) -> None:
-        for tone in ("simple", "ejecutivo", "natural", "persuasivo"):
-            doc = ai_engine.generate(demo_brief(tone=tone, num_sections=5))
-            self.assertGreaterEqual(len(doc.sections), 3)
-            self.assertEqual(anti_ia.audit_document(doc), [], f"tono {tone}")
-
-    def test_process_free_text_modos(self) -> None:
-        raw = (
-            "En el dinámico mundo actual, es crucial potenciar nuestras sinergias "
-            "para llevar el proyecto al siguiente nivel.\n\n"
-            "Cabe destacar que una plataforma robusta reduce costes un 25% y "
-            "acelera las entregas al cliente en menos de 48 horas."
-        )
-        res_clean = anti_ia.process_free_text(raw, mode="clean")
-        self.assertTrue(res_clean["detected_cliches"])
-        self.assertEqual(res_clean["remaining_issues"], [])
-        self.assertTrue(res_clean["changes"])
-        self.assertIn("25%", res_clean["cleaned_text"])
-
-        res_exec = anti_ia.process_free_text(raw, mode="executive")
-        self.assertLessEqual(len(res_exec["bullets"]), anti_ia.MAX_BULLETS)
-        self.assertEqual(res_exec["remaining_issues"], [])
-        for b in res_exec["bullets"]:
-            self.assertLessEqual(len(b.split()), anti_ia.MAX_BULLET_WORDS)
-
-        res_sum = anti_ia.process_free_text(raw, mode="summary")
-        self.assertTrue(res_sum["title"])
-        self.assertEqual(res_sum["remaining_issues"], [])
-
-    def test_detector_ia_en_cuento(self) -> None:
-        story = (
-            "Había una vez, en un pequeño pueblo, una joven que miraba el cielo bajo un cielo estrellado. "
-            "Sin dudarlo, siguió el misterioso resplandor que susurraba su nombre en lo más profundo del bosque. "
-            "Con el paso del tiempo, su corazón latía con fuerza y sus ojos brillaron al descubrir una valiosa lección. "
-            "Y así fue como entendió el verdadero significado de la amistad."
-        )
-        sig = anti_ia.analyze_ai_signals(story)
-        self.assertGreaterEqual(sig["score"], 55)
-        self.assertEqual(sig["level"], "Alto")
-        self.assertTrue(sig["detected_cliches"])
-
-        res = anti_ia.process_free_text(story, mode="clean")
-        self.assertLess(res["signals_after"]["score"], sig["score"])
-        self.assertEqual(res["remaining_issues"], [])
-
-
-class FormulaTests(unittest.TestCase):
-    def test_referencias_y_funciones(self) -> None:
-        self.assertEqual(index_to_col(0), "A")
-        self.assertEqual(index_to_col(1), "B")
-        self.assertEqual(index_to_col(26), "AA")
-        self.assertEqual(col_to_index("AA"), 26)
-
-        sheet = SheetModel(
-            name="T",
-            headers=["Concepto", "Enero", "Febrero", "Total"],
-            rows=[
-                ["A", "100", "200", "=SUM(B2:C2)"],
-                ["B", "50,5", "49.5", "=SUM(B3:C3)"],
-                ["Media", "", "", "=AVERAGE(D2:D3)"],
-            ],
-            column_formats={"Concepto": "text", "Enero": "currency", "Febrero": "currency", "Total": "currency"},
-        )
-        grid = evaluate_sheet(sheet)
-        self.assertEqual(grid[0][3], 300.0)
-        self.assertEqual(grid[1][3], 100.0)
-        self.assertEqual(grid[2][3], 200.0)
-        self.assertEqual(cell_display(300.0, "currency"), "300,00 €")
-        self.assertEqual(cell_display(0.35, "percent"), "35,0 %")
-        self.assertEqual(cell_display(1234.6, "integer"), "1.235")
-
-    def test_iferror_y_errores(self) -> None:
-        sheet = SheetModel(
-            name="E",
-            headers=["A", "B"],
-            rows=[
-                ["10", "=A2/0"],
-                ["5", "=IFERROR(A3/0, 7)"],
-                ["1", "=IFERROR(A4*2, 0)"],
-            ],
-            column_formats={"A": "number", "B": "number"},
-        )
-        grid = evaluate_sheet(sheet)
-        self.assertTrue(str(grid[0][1]).startswith("#"), grid[0][1])
-        self.assertEqual(grid[1][1], 7.0)
-        self.assertEqual(grid[2][1], 2.0)
-
-    def test_grafico_de_hoja_excluye_totales(self) -> None:
-        sheet = SheetModel(
-            name="G",
-            headers=["Mes", "Ventas"],
-            rows=[["Ene", "10"], ["Feb", "20"], ["TOTAL", "30"]],
-            column_formats={"Mes": "text", "Ventas": "currency"},
-            total_rows=[2],
-            chart=ChartSpec(chart_type="bar", title="Ventas", category_col=0, series_cols=[1]),
-        )
-        from core.charts import resolve_sheet_chart
-
-        spec = resolve_sheet_chart(sheet)
-        self.assertIsNotNone(spec)
-        assert spec is not None
-        self.assertEqual(spec.categories, ["Ene", "Feb"])
-        self.assertEqual(spec.series[0]["values"], [10.0, 20.0])
-
-
-class AiEngineTests(unittest.TestCase):
-    def test_documento_en_blanco(self) -> None:
-        report = ai_engine.create_blank_document(demo_brief(focus="report"))
-        self.assertTrue(report.sections)
-        self.assertTrue(report.title)
-        pack = ai_engine.create_blank_document(demo_brief(focus="pack"))
-        self.assertTrue(pack.sections)
-        self.assertTrue(pack.sheets)
-
-    def test_hojas_por_defecto_evaluan_sin_errores(self) -> None:
-        sheets = ai_engine.build_default_sheets("Inventarios para pymes")
-        self.assertGreaterEqual(len(sheets), 1)
-        for sheet in sheets:
-            grid = evaluate_sheet(sheet)
-            for row in grid:
-                for value in row:
-                    self.assertFalse(isinstance(value, str) and value.startswith("#"), f"{sheet.name}: {row}")
-            self.assertTrue(any(sheet.column_formats.get(h) != "text" for h in sheet.headers))
-            formulas = [cell for row in sheet.rows for cell in row if isinstance(cell, str) and cell.startswith("=")]
-            self.assertTrue(formulas, f"{sheet.name} sin fórmulas")
-
-    def test_nombres_de_archivo(self) -> None:
-        doc = DocumentModel(title="Informe de gestión: Área Comercial / 2026")
-        name = ai_engine.export_filename(doc, ".pptx")
-        self.assertTrue(name.endswith(".pptx"))
-        self.assertNotIn(" ", name)
-        self.assertNotIn(":", name)
-        self.assertEqual(ai_engine.export_filename(doc, "pdf", "informe"), name.replace(".pptx", "") + "_informe.pdf")
-
-    def test_hoja_en_blanco_con_nombre_unico(self) -> None:
-        existing = ["Hoja 1", "Hoja 2"]
-        sheet = ai_engine.blank_sheet("Hoja 1", existing)
-        self.assertNotIn(sheet.name.lower(), {n.lower() for n in existing})
-        self.assertTrue(sheet.name.startswith("Hoja"))
-        self.assertTrue(sheet.headers)
-        self.assertTrue(sheet.rows)
 
 
 class PalettesTests(unittest.TestCase):
@@ -275,6 +99,28 @@ class BuildersAndMediaTests(unittest.TestCase):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     # -- builders -----------------------------------------------------------
+
+    def test_integracion_exportacion_cuatro_formatos(self) -> None:
+        doc = ai_engine.generate(demo_brief(focus="pack", num_sections=5))
+        ai_engine.apply_anti_ia(doc)
+        with tempfile.TemporaryDirectory(prefix="docustudio_int_") as tmpdir:
+            out_dir = Path(tmpdir)
+            session_dir = out_dir / "session"
+            session_dir.mkdir(parents=True, exist_ok=True)
+
+            pptx_out = out_dir / "integracion.pptx"
+            docx_out = out_dir / "integracion.docx"
+            xlsx_out = out_dir / "integracion.xlsx"
+            pdf_out = out_dir / "integracion.pdf"
+
+            pptx_builder.build_pptx(doc, str(pptx_out), session_dir)
+            docx_builder.build_docx(doc, str(docx_out), session_dir)
+            xlsx_builder.build_xlsx(doc, str(xlsx_out))
+            pdf_exporter.export_pdf(doc, str(pdf_out), mode="report", session_dir=session_dir)
+
+            for exported in (pptx_out, docx_out, xlsx_out, pdf_out):
+                self.assertTrue(exported.exists(), f"No existe {exported}")
+                self.assertGreater(exported.stat().st_size, 0, f"Archivo vacío {exported}")
 
     def test_exportaciones_existen(self) -> None:
         for path in (self.pptx_path, self.docx_path, self.xlsx_path, self.pdf_report, self.pdf_slides):
@@ -420,45 +266,6 @@ class BuildersAndMediaTests(unittest.TestCase):
             media_extractor.search_photos("unsplash", "oficina", api_key="", session_dir=self.session)
         with self.assertRaises(media_extractor.MediaError):
             media_extractor.render_mermaid("", self.tmp / "vacio.png")
-
-
-class PrivacyTests(unittest.TestCase):
-    def test_claves_recuerdo_opcional(self) -> None:
-        tmp = Path(tempfile.mkdtemp(prefix="docustudio_privacy_"))
-        try:
-            with mock.patch.dict(os.environ, {"APPDATA": str(tmp)}):
-                self.assertEqual(privacy.load_remembered_keys(), {})
-                self.assertTrue(privacy.save_remembered_keys({"gemini": "  clave-123  ", "inventada": "x"}))
-                self.assertEqual(privacy.load_remembered_keys(), {"gemini": "clave-123"})
-                self.assertTrue(privacy.has_remembered_keys())
-                self.assertTrue(privacy.clear_remembered_keys())
-                self.assertEqual(privacy.load_remembered_keys(), {})
-                self.assertFalse(privacy.has_remembered_keys())
-                self.assertFalse(privacy.settings_file().exists())
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-
-    def test_sesion_temporal_se_borra(self) -> None:
-        tmp = Path(tempfile.mkdtemp(prefix="docustudio_ses_"))
-        try:
-            with mock.patch.object(privacy.tempfile, "gettempdir", return_value=str(tmp)), mock.patch.object(privacy, "_session_dir", None):
-                session = privacy.start_session()
-                self.assertTrue(session.exists())
-                self.assertIn(str(tmp), str(session))
-                (session / "prueba.bin").write_bytes(b"x" * 2048)
-                self.assertGreaterEqual(privacy.session_size_bytes(), 2048)
-                privacy.cleanup_session()
-                self.assertFalse(session.exists())
-                self.assertEqual(privacy.session_size_bytes(), 0)
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-
-    def test_autodestruccion_solo_congelado(self) -> None:
-        script = privacy.build_erase_script(r"C:\Apps\DocuStudioPro\DocuStudioPro.exe")
-        self.assertIn("DocuStudioPro.exe", script)
-        self.assertIn("del /f /q", script)
-        self.assertFalse(privacy.is_frozen_exe())
-        self.assertIsNone(privacy.schedule_self_delete())
 
 
 if __name__ == "__main__":
