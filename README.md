@@ -1,8 +1,10 @@
-# DocuStudio Pro
+﻿# DocuStudio Pro
 
 ## 📥 Descarga rápida para Windows (Sin instalar Python ni programas extra)
 
-1. Entra a la **[página de descargas (Releases v1.0.0)](https://github.com)** y haz clic en **DocuStudioPro-Windows.zip**.
+[![Descargar DocuStudio Pro](https://shields.io)](https://github.com)
+
+1. Haz clic en el botón verde de arriba o en **[DocuStudioPro-Windows.zip (Releases v1.0.0)](https://github.com)** para iniciar la descarga directa.
 2. Haz clic derecho sobre el archivo descargado y selecciona **Extraer todo...**.
 3. Abre la carpeta extraída y haz doble clic en **DocuStudio Pro.exe** *(si Windows muestra una alerta de SmartScreen, haz clic en **Más información** → **Ejecutar de todas formas**)*.
 
@@ -181,3 +183,4 @@ uninstall.ps1            Desinstala la copia local, accesos directos y ajustes
 ARCHITECTURE.md          Diagramas de arquitectura y flujo
 MEMORY.md                Registro breve de cambios del proyecto
 ```
+
