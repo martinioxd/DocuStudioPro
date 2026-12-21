@@ -11,3 +11,7 @@ wheels/
 
 # Cliente Flet empaquetado para el .exe (lo genera bundle_flet_client.py)
 assets/flet-windows.zip
+
+DocuStudioPro-Windows.zip
+*.exe
+.superpowers/
