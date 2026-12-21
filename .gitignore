@@ -8,3 +8,6 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Cliente Flet empaquetado para el .exe (lo genera bundle_flet_client.py)
+assets/flet-windows.zip

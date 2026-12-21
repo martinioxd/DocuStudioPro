@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Iterable
+from typing import Any, Iterable
 
 from core.models import DocumentModel, Section, TableData
 
@@ -545,3 +545,373 @@ def summarize_changes(changes: Iterable[str]) -> str:
     if not items:
         return "Sin cambios: el texto ya cumplía las reglas."
     return f"{len(items)} ajuste{'s' if len(items) != 1 else ''} aplicado{'s' if len(items) != 1 else ''}"
+
+
+def _extract_candidate_points(text: str) -> list[str]:
+    """Divide un texto libre en puntos o frases independientes."""
+    points: list[str] = []
+    for raw_line in text.splitlines():
+        line = re.sub(r"^\s*(?:[-•*]|\d+[.)])\s*", "", raw_line).strip()
+        if not line:
+            continue
+        sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", line) if s.strip()]
+        points.extend(sentences if len(sentences) > 1 else [line])
+    return points
+
+
+# ---------------------------------------------------------------------------
+# Detector estilométrico y limpieza de narrativa/cuentos generados por IA
+# ---------------------------------------------------------------------------
+
+NARRATIVE_AI_PHRASES: tuple[str, ...] = (
+    "había una vez",
+    "érase una vez",
+    "en un pequeño pueblo",
+    "en un rincón olvidado",
+    "en un lejano reino",
+    "en un mundo donde",
+    "en el corazón de",
+    "bajo un cielo estrellado",
+    "bajo la luz de la luna",
+    "al caer la noche",
+    "con el paso del tiempo",
+    "desde aquel día",
+    "y así fue como",
+    "y colorín colorado",
+    "sin dudarlo",
+    "sin pensarlo dos veces",
+    "en lo más profundo",
+    "el verdadero significado",
+    "una valiosa lección",
+    "aprendió una lección",
+    "sus ojos brillaron",
+    "con una sonrisa en el rostro",
+    "llenó de asombro",
+    "llenó de esperanza",
+    "corazón latía con fuerza",
+    "brillaba con luz propia",
+    "como nunca antes",
+    "más allá de lo imaginable",
+    "giro inesperado",
+    "un sentimiento de",
+    "una sensación de",
+    "nunca olvidaría",
+    "susurraba",
+    "susurró",
+    "susurros",
+    "resplandor",
+    "centelleaba",
+    "enigmático",
+    "enigmática",
+    "misterioso",
+    "misteriosa",
+    "fascinante",
+    "extraordinario",
+    "extraordinaria",
+    "inolvidable",
+    "tapiz",
+    "sinfonía",
+    "torbellino",
+    "moraleja",
+)
+
+_NARRATIVE_FILLERS: list[tuple[str, re.Pattern[str]]] = [
+    (
+        "apertura de cuento IA",
+        re.compile(
+            r"^\s*(?:hab[ií]a\s+una\s+vez|[eé]rase\s+una\s+vez)\s*[,:]?\s*",
+            re.IGNORECASE | re.MULTILINE,
+        ),
+    ),
+    (
+        "fórmula de cierre IA",
+        re.compile(
+            r"(?:,\s*)?\b(?:y\s+color[ií]n\s+colorado[^.!?\n]*|y\s+as[ií]\s+fue\s+como\s+|"
+            r"moraleja\s*:\s*)",
+            re.IGNORECASE,
+        ),
+    ),
+]
+
+_NARRATIVE_REPLACEMENTS: dict[str, str] = {
+    "en un pequeño pueblo": "en un pueblo",
+    "en un rincón olvidado": "en un lugar apartado",
+    "en el corazón de": "en el centro de",
+    "bajo un cielo estrellado": "de noche",
+    "bajo la luz de la luna": "a la luz de la luna",
+    "al caer la noche": "al anochecer",
+    "con el paso del tiempo": "con los años",
+    "desde aquel día": "desde entonces",
+    "sin dudarlo": "enseguida",
+    "sin pensarlo dos veces": "al instante",
+    "en lo más profundo de": "dentro de",
+    "en lo más profundo": "muy adentro",
+    "sus ojos brillaron": "se alegró",
+    "con una sonrisa en el rostro": "sonriendo",
+    "llenó de asombro": "sorprendió",
+    "llenó de esperanza": "animó",
+    "corazón latía con fuerza": "estaba nervioso",
+    "brillaba con luz propia": "destacaba",
+    "como nunca antes": "mucho más",
+    "más allá de lo imaginable": "enormemente",
+    "giro inesperado": "cambio brusco",
+    "un sentimiento de": "algo de",
+    "una sensación de": "algo de",
+    "el verdadero significado": "el sentido",
+    "una valiosa lección": "algo útil",
+    "susurraba": "decía en voz baja",
+    "susurró": "dijo en voz baja",
+    "susurros": "murmullos",
+    "resplandor": "brillo",
+    "centelleaba": "brillaba",
+    "enigmático": "extraño",
+    "enigmática": "extraña",
+    "misterioso": "raro",
+    "misteriosa": "rara",
+    "fascinante": "llamativo",
+    "extraordinario": "notable",
+    "extraordinaria": "notable",
+    "inolvidable": "memorable",
+}
+
+_NARRATIVE_REPLACEMENT_RE = re.compile(
+    r"(?<![" + _WORD_CHARS + r"])("
+    + "|".join(re.escape(k) for k in sorted(_NARRATIVE_REPLACEMENTS, key=len, reverse=True))
+    + r")(?!(?:[" + _WORD_CHARS + r"]))",
+    re.IGNORECASE,
+)
+
+_TEMPLATE_CONNECTORS: tuple[str, ...] = (
+    "sin embargo",
+    "no obstante",
+    "además",
+    "por lo tanto",
+    "asimismo",
+    "mientras tanto",
+    "de repente",
+    "finalmente",
+    "a pesar de",
+    "a medida que",
+    "por otro lado",
+    "en cambio",
+)
+
+
+def find_ai_phrases(text: str) -> list[str]:
+    """Detecta clichés corporativos y expresiones típicas de relatos/textos de IA."""
+    found = find_banned(text)
+    if not text:
+        return found
+    lowered = _fold(text)
+    for phrase in NARRATIVE_AI_PHRASES:
+        needle = _fold(phrase)
+        if re.search(r"(?<![" + _WORD_CHARS + r"])" + re.escape(needle) + r"(?![" + _WORD_CHARS + r"])", lowered):
+            if phrase not in found:
+                found.append(phrase)
+    return found
+
+
+def analyze_ai_signals(text: str) -> dict[str, Any]:
+    """Calcula un índice heurístico (0-100%) de señales típicas de texto generado por IA."""
+    raw = (text or "").strip()
+    if not raw:
+        return {"score": 0, "level": "Bajo", "detected_cliches": [], "reasons": []}
+
+    words = [w for w in re.split(r"\s+", raw) if w]
+    n_words = max(1, len(words))
+    lowered = _fold(raw)
+    cliches = find_ai_phrases(raw)
+
+    score = 0
+    reasons: list[str] = []
+
+    # 1) Clichés corporativos y narrativos de IA
+    if cliches:
+        pts = min(55, len(cliches) * 14)
+        score += pts
+        sample = ", ".join(cliches[:4]) + ("…" if len(cliches) > 4 else "")
+        reasons.append(f"{len(cliches)} expresión(es) típica(s) de IA: {sample}")
+
+    # 2) Exceso de adverbios en -mente
+    mente = re.findall(r"\b[a-záéíóúüñ]{4,}mente\b", raw, re.IGNORECASE)
+    mente_ratio = len(mente) / n_words
+    if len(mente) >= 3 or (n_words >= 30 and mente_ratio >= 0.03):
+        score += min(20, 8 + len(mente) * 3)
+        reasons.append(f"Exceso de adverbios en -mente ({len(mente)})")
+
+    # 3) Densidad de conectores de molde
+    conn_hits = 0
+    for conn in _TEMPLATE_CONNECTORS:
+        conn_hits += len(re.findall(r"\b" + re.escape(_fold(conn)) + r"\b", lowered))
+    if conn_hits >= 3 or (n_words >= 35 and conn_hits / n_words >= 0.03):
+        score += min(18, 6 + conn_hits * 3)
+        reasons.append(f"Alta densidad de conectores de molde ({conn_hits})")
+
+    # 4) Uniformidad de longitud de oraciones (baja variación / burstiness)
+    sentences = [s.strip() for s in re.split(r"[.!?]+", raw) if len(s.strip().split()) >= 3]
+    if len(sentences) >= 4:
+        lengths = [len(s.split()) for s in sentences]
+        mean = sum(lengths) / len(lengths)
+        if mean >= 8:
+            variance = sum((x - mean) ** 2 for x in lengths) / len(lengths)
+            std = variance ** 0.5
+            cv = std / mean
+            if cv < 0.34:
+                score += 18
+                reasons.append("Ritmo muy uniforme entre oraciones (baja variación)")
+            elif cv < 0.45:
+                score += 10
+                reasons.append("Ritmo moderadamente uniforme entre oraciones")
+
+    # 5) Guiones largos (—) frecuentes
+    em_dashes = raw.count("—")
+    if em_dashes >= 2:
+        score += min(15, em_dashes * 5)
+        reasons.append(f"Uso frecuente de guiones largos «—» ({em_dashes})")
+
+    score = max(0, min(100, score))
+    level = "Alto" if score >= 55 else ("Medio" if score >= 25 else "Bajo")
+    return {
+        "score": score,
+        "level": level,
+        "detected_cliches": cliches,
+        "reasons": reasons,
+    }
+
+
+def clean_ai_prose(text: str, changes: list[str] | None = None) -> str:
+    """Limpia clichés corporativos y también muletillas/tópicos narrativos de IA."""
+    cleaned = clean_text(text, changes)
+    if not cleaned:
+        return ""
+    for label, pattern in _NARRATIVE_FILLERS:
+        def _rem(match: re.Match[str]) -> str:
+            if changes is not None:
+                snippet = match.group(0).strip(" ,:")
+                if snippet:
+                    changes.append(f"{label} «{snippet}» eliminada")
+            return ""
+        cleaned = pattern.sub(_rem, cleaned)
+
+    def _rep_narr(match: re.Match[str]) -> str:
+        word = match.group(0)
+        rep = _NARRATIVE_REPLACEMENTS[word.lower()]
+        if changes is not None:
+            changes.append(f"«{word}» → «{rep}»")
+        if word[:1].isupper():
+            return rep[:1].upper() + rep[1:]
+        return rep
+
+    cleaned = _NARRATIVE_REPLACEMENT_RE.sub(_rep_narr, cleaned)
+    cleaned = _tidy_punctuation(cleaned)
+    cleaned = _capitalize_sentences(cleaned)
+    return cleaned.strip()
+
+
+def process_free_text(text: str, mode: str = "clean", title_hint: str = "") -> dict[str, Any]:
+    """Procesa texto libre con el filtro Anti-IA sin necesidad de un DocumentModel.
+
+    Modos soportados:
+    - "clean": limpieza directa conservando párrafos y estructura.
+    - "executive": condensa en máx. 3 viñetas de <= 8 palabras + notas detalladas.
+    - "summary": título orientado a resultados + resumen ejecutivo + notas.
+    """
+    raw = (text or "").replace("\r\n", "\n").strip()
+    signals_before = analyze_ai_signals(raw)
+    detected_cliches = list(signals_before["detected_cliches"])
+    stats_before = {"words": _word_count(raw), "chars": len(raw)}
+    changes: list[str] = []
+
+    if not raw:
+        return {
+            "cleaned_text": "",
+            "title": clean_text(title_hint, changes) if title_hint else "",
+            "bullets": [],
+            "notes": "",
+            "changes": [],
+            "detected_cliches": [],
+            "remaining_issues": [],
+            "signals_before": signals_before,
+            "signals_after": signals_before,
+            "stats_before": stats_before,
+            "stats_after": {"words": 0, "chars": 0},
+        }
+
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", raw) if p.strip()]
+    cleaned_paragraphs = [clean_ai_prose(p, changes) for p in paragraphs]
+    cleaned_paragraphs = [p for p in cleaned_paragraphs if p]
+    full_clean = "\n\n".join(cleaned_paragraphs)
+
+    raw_title = title_hint.strip()
+    if not raw_title and cleaned_paragraphs:
+        first_line = cleaned_paragraphs[0].splitlines()[0].strip()
+        first_sentence = re.split(r"(?<=[.!?])\s+", first_line)[0].rstrip(" .:")
+        if _word_count(first_sentence) <= 10:
+            raw_title = first_sentence
+        else:
+            raw_title = " ".join(first_sentence.split()[:7]).rstrip(" ,;:")
+    title = _rewrite_title(clean_ai_prose(raw_title, changes), changes, "Título") if raw_title else ""
+
+    bullets: list[str] = []
+    notes = ""
+
+    if mode == "executive":
+        candidates = _extract_candidate_points(full_clean)
+        seen: set[str] = set()
+        overflow_notes: list[str] = []
+        for idx, pt in enumerate(candidates):
+            key = _fold(pt).strip(" .")
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            if len(bullets) >= MAX_BULLETS:
+                overflow_notes.append(pt)
+                changes.append(f"Punto {idx + 1} movido a Notas (máximo {MAX_BULLETS} viñetas)")
+                continue
+            short, overflow = split_bullet(pt)
+            bullets.append(short)
+            if overflow is not None:
+                overflow_notes.append(pt)
+                changes.append(f"Viñeta resumida a {_word_count(short)} palabras; detalle a Notas")
+        notes = "\n".join(f"• {n}" for n in overflow_notes)
+        cleaned_text = "\n".join(f"• {b}" for b in bullets)
+    elif mode == "summary":
+        candidates = _extract_candidate_points(full_clean)
+        kept: list[str] = []
+        rest: list[str] = []
+        words_so_far = 0
+        for pt in candidates:
+            wc = _word_count(pt)
+            if not kept or (len(kept) < 3 and words_so_far + wc <= 65):
+                kept.append(pt if pt.endswith((".", "!", "?")) else f"{pt}.")
+                words_so_far += wc
+            else:
+                rest.append(pt)
+        cleaned_text = " ".join(kept)
+        if rest:
+            notes = "\n".join(f"• {r}" for r in rest)
+            changes.append(f"{len(rest)} frase(s) adicional(es) movida(s) a Notas")
+    else:
+        cleaned_text = full_clean
+
+    unique_changes: list[str] = []
+    for ch in changes:
+        if ch not in unique_changes:
+            unique_changes.append(ch)
+
+    signals_after = analyze_ai_signals(cleaned_text)
+    remaining = list(signals_after["detected_cliches"])
+    stats_after = {"words": _word_count(cleaned_text), "chars": len(cleaned_text)}
+    return {
+        "cleaned_text": cleaned_text,
+        "title": title,
+        "bullets": bullets,
+        "notes": notes,
+        "changes": unique_changes,
+        "detected_cliches": detected_cliches,
+        "remaining_issues": remaining,
+        "signals_before": signals_before,
+        "signals_after": signals_after,
+        "stats_before": stats_before,
+        "stats_after": stats_after,
+    }

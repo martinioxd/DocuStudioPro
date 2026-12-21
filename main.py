@@ -1,17 +1,18 @@
 """DocuStudio Pro · interfaz de escritorio (Flet 1.1.4).
 
-Una sola ventana con barra lateral (Crear, Editor, Multimedia, Excel, Exportar):
+Una sola ventana con barra lateral (Crear, Editor, Texto & Anti-IA, Multimedia, Excel, Exportar):
 - Crear: brief + tono + paleta/plantilla + motor (manual o IA con clave en RAM).
 - Editor: tarjetas plegables por sección (texto, bullets, métricas, tabla, gráfico,
   imagen) con reordenar, duplicar, eliminar y filtro Anti-IA.
+- Texto & Anti-IA: estudio para pegar/redactar textos libres, limpiar clichés de IA,
+  editar el resultado e insertarlo en el documento.
 - Multimedia: extraer imágenes/tablas de PDF/PPTX/DOCX/XLSX, fotos Unsplash/Pexels
   y diagramas Mermaid Ink; todo se inserta en la sección destino con un clic.
 - Excel: rejilla editable con fórmulas, totales, formatos y gráfico nativo.
 - Exportar: .pptx, .docx, .xlsx, PDF informe A4 y PDF diapositivas 16:9.
 
 Privacidad: las claves viven en RAM salvo «Recordar en este PC»; los archivos de
-sesión están en la carpeta temporal y se borran al cerrar. «Cerrar y Borrar App»
-elimina el propio ejecutable cuando la app está empaquetada (modo congelado).
+sesión están en la carpeta temporal y se borran al cerrar.
 """
 
 from __future__ import annotations
@@ -48,8 +49,6 @@ from core.ai_engine import (
     export_filename,
     template_kind_from_path,
 )
-from core.charts import render_chart_png, resolve_sheet_chart
-from core.docx_builder import build_docx
 from core.formula_eval import cell_display, evaluate_sheet, index_to_col
 from core.media_extractor import MediaError
 from core.models import (
@@ -74,9 +73,6 @@ from core.palettes import (
     palette_from_office_template,
     resolve_document_palette,
 )
-from core.pdf_exporter import export_pdf
-from core.pptx_builder import build_pptx
-from core.xlsx_builder import build_xlsx
 
 APP_NAME = "DocuStudio Pro"
 APP_TAGLINE = "Documentos ejecutivos, sin complicaciones"
@@ -86,24 +82,24 @@ APP_TAGLINE = "Documentos ejecutivos, sin complicaciones"
 # ---------------------------------------------------------------------------
 
 UI_LIGHT: dict[str, str] = {
-    "bg": "#EEF2F7",
+    "bg": "#F4F6FA",
     "surface": "#FFFFFF",
-    "surface_alt": "#F5F8FC",
+    "surface_alt": "#F8FAFC",
     "sidebar": "#FFFFFF",
     "text": "#0F172A",
-    "muted": "#64748B",
-    "border": "#D8E1EE",
+    "muted": "#475569",
+    "border": "#E2E8F0",
     "primary": "#1D4ED8",
     "primary_soft": "#DBEAFE",
     "on_primary": "#FFFFFF",
-    "accent": "#0EA5E9",
+    "accent": "#0284C7",
     "success": "#15803D",
-    "success_bg": "#DCFCE7",
+    "success_bg": "#ECFDF5",
     "warning": "#B45309",
-    "warning_bg": "#FEF3C7",
+    "warning_bg": "#FFFBEB",
     "danger": "#B91C1C",
-    "danger_bg": "#FEE2E2",
-    "chip": "#EEF3FB",
+    "danger_bg": "#FEF2F2",
+    "chip": "#F1F5F9",
     "input_bg": "#FFFFFF",
 }
 
@@ -206,6 +202,25 @@ EXPORT_FORMATS: dict[str, dict[str, Any]] = {
         "button": "Exportar PDF diapositivas",
         "suffix": "diapositivas",
     },
+}
+
+EMPTY_FORM: dict[str, str] = {
+    "topic": "",
+    "title": "",
+    "audience": "",
+    "objective": "",
+    "context": "",
+    "author": "",
+    "company": "",
+    "client": "",
+    "tone": "ejecutivo",
+    "focus": "pack",
+    "palette": "Corporativo Azul",
+    "num_sections": "7",
+    "provider": "manual",
+    "model": "",
+    "template_path": "",
+    "template_kind": "",
 }
 
 DEMO_FORM: dict[str, str] = {
@@ -339,8 +354,26 @@ class App:
         self.export_history: list[dict[str, Any]] = []
         self.last_export_folder = ""
 
-        self.form: dict[str, str] = dict(DEMO_FORM)
-        self.doc: DocumentModel = self._demo_document()
+        # Estado del estudio Texto & Anti-IA
+        self.texto_raw: str = ""
+        self.texto_mode: str = "clean"
+        self.texto_title: str = ""
+        self.texto_output: str = ""
+        self.texto_notes: str = ""
+        self.texto_changes: list[str] = []
+        self.texto_detected: list[str] = []
+        self.texto_bullets: list[str] = []
+
+        # Referencias para actualizaciones rápidas sin reconstruir toda la página
+        self._toast_host: ft.Container | None = None
+        self._section_ui: dict[str, tuple[ft.Column, ft.IconButton, ft.Container]] = {}
+
+        self.form: dict[str, str] = dict(EMPTY_FORM)
+        self.doc: DocumentModel = DocumentModel(
+            title="Documento sin título",
+            palette="Corporativo Azul",
+            focus="pack",
+        )
         self._init_selection()
 
     # -- estado derivado ----------------------------------------------------
@@ -438,9 +471,15 @@ class App:
 
     # -- avisos, render y cierre ---------------------------------------------
 
+    def apply_theme(self) -> None:
+        self.page.theme_mode = ft.ThemeMode.DARK if self.dark else ft.ThemeMode.LIGHT
+        self.page.bgcolor = self.U["bg"]
+
     def render(self) -> None:
         if self.closed:
             return
+        self.apply_theme()
+        self._section_ui.clear()
         self.page.controls.clear()
         self.page.controls.append(self.build_root())
         try:
@@ -453,6 +492,21 @@ class App:
             self.render()
         except Exception:
             pass
+
+    def _refresh_toast(self) -> bool:
+        if self._toast_host is None:
+            return False
+        if self.toast is None:
+            self._toast_host.visible = False
+            self._toast_host.content = None
+        else:
+            self._toast_host.content = self.build_toast()
+            self._toast_host.visible = True
+        try:
+            self._toast_host.update()
+            return True
+        except Exception:
+            return False
 
     def notify(self, message: str, kind: str = "info", render: bool = True) -> None:
         self.toast = (message, kind)
@@ -471,12 +525,14 @@ class App:
             return
         if self._toast_seq == seq and self.toast is not None:
             self.toast = None
-            self.render_safe()
+            if not self._refresh_toast():
+                self.render_safe()
 
     def dismiss_toast(self, e: Any = None) -> None:
         self.toast = None
         self._toast_seq += 1
-        self.render()
+        if not self._refresh_toast():
+            self.render()
 
     def go(self, nav: str) -> None:
         if self.nav == nav:
@@ -492,55 +548,6 @@ class App:
     def on_page_close(self, e: Any = None) -> None:
         self.closed = True
         privacy.cleanup_session()
-
-    def confirm_close(self, e: Any = None) -> None:
-        U = self.U
-        frozen = privacy.is_frozen_exe()
-        if frozen:
-            detail = (
-                "Se cerrará la aplicación, se borrarán los archivos temporales de la sesión y "
-                "se eliminará este ejecutable (.exe) del equipo. Esta acción no se puede deshacer."
-            )
-            confirm_label = "Sí, cerrar y borrar"
-        else:
-            detail = (
-                "Se cerrará la aplicación y se borrarán los archivos temporales de la sesión. "
-                "Estás en modo desarrollo: no se borra ningún archivo del proyecto."
-            )
-            confirm_label = "Sí, cerrar"
-        dialog = ft.AlertDialog(
-            modal=True,
-            bgcolor=U["surface"],
-            title=ft.Text("¿Cerrar y borrar la app?", size=18, weight=ft.FontWeight.BOLD, color=U["text"]),
-            content=ft.Text(detail, size=13, color=U["text"]),
-            actions=[
-                ft.TextButton(
-                    content="Cancelar",
-                    on_click=lambda ev: self.page.pop_dialog(),
-                    style=ft.ButtonStyle(color=U["muted"]),
-                ),
-                ft.FilledButton(
-                    content=confirm_label,
-                    icon=ft.Icons.DELETE_FOREVER,
-                    on_click=self.close_and_erase,
-                    style=ft.ButtonStyle(
-                        bgcolor=U["danger"],
-                        color="#FFFFFF",
-                        shape=ft.RoundedRectangleBorder(radius=10),
-                    ),
-                ),
-            ],
-        )
-        self.page.show_dialog(dialog)
-
-    async def close_and_erase(self, e: Any = None) -> None:
-        try:
-            self.page.pop_dialog()
-        except Exception:
-            pass
-        if privacy.is_frozen_exe():
-            privacy.schedule_self_delete()
-        await self._shutdown()
 
     async def _shutdown(self) -> None:
         self.closed = True
@@ -564,12 +571,18 @@ class App:
         radius: int = 14,
     ) -> ft.Container:
         U = self.U
+        shadow = (
+            ft.BoxShadow(spread_radius=0, blur_radius=12, color="#0F172A0D", offset=ft.Offset(0, 2))
+            if not self.dark
+            else None
+        )
         return ft.Container(
             content=content,
             padding=padding,
             bgcolor=bg or U["surface"],
             border_radius=radius,
             border=ft.Border.all(1, border_color or U["border"]),
+            shadow=shadow,
             expand=expand,
         )
 
@@ -737,7 +750,7 @@ class App:
                 )
             )
         return ft.Container(
-            content=ft.Row(children, spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            content=ft.Row(children, spacing=6, tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             bgcolor=U["primary"] if active else U["chip"],
             border=ft.Border.all(1, U["primary"] if active else U["border"]),
             border_radius=20,
@@ -844,12 +857,17 @@ class App:
         U = self.U
         self.page.bgcolor = U["bg"]
         sidebar = self.build_sidebar()
+        self._toast_host = ft.Container(
+            content=self.build_toast() if self.toast is not None else None,
+            visible=self.toast is not None,
+        )
+        page_controls = [self._toast_host] + self.build_page()
         content = ft.Container(
             expand=True,
             bgcolor=U["bg"],
             padding=ft.Padding.only(left=26, right=26, top=22, bottom=28),
             content=ft.Column(
-                controls=self.build_page(),
+                controls=page_controls,
                 scroll=ft.ScrollMode.AUTO,
                 expand=True,
                 spacing=16,
@@ -891,6 +909,7 @@ class App:
         nav_items = [
             ("crear", "Crear", ft.Icons.AUTO_AWESOME, None),
             ("editor", "Editor", ft.Icons.EDIT_NOTE, len(self.doc.sections) or None),
+            ("texto", "Texto & Anti-IA", ft.Icons.AUTO_FIX_HIGH, None),
             ("media", "Multimedia", ft.Icons.PERM_MEDIA, stats["images"] or None),
             ("excel", "Excel", ft.Icons.TABLE_CHART, len(self.doc.sheets) or None),
             ("export", "Exportar", ft.Icons.FILE_DOWNLOAD, None),
@@ -942,6 +961,8 @@ class App:
                         on_change=self.toggle_dark,
                         active_color=U["primary"],
                         active_track_color=self.tint(U["primary"], 0.6),
+                        inactive_thumb_color=U["muted"],
+                        inactive_track_color=U["surface_alt"],
                     ),
                 ],
                 spacing=8,
@@ -951,7 +972,6 @@ class App:
         )
 
         size_kb = privacy.session_size_bytes() / 1024.0
-        mode_text = "Versión portátil (.exe)" if privacy.is_frozen_exe() else "Modo desarrollo"
         privacy_card = ft.Container(
             bgcolor=U["surface_alt"],
             border_radius=12,
@@ -962,38 +982,23 @@ class App:
                     ft.Row(
                         [
                             ft.Icon(ft.Icons.SHIELD, size=15, color=U["success"]),
-                            ft.Text("Privacidad", size=12, weight=ft.FontWeight.BOLD, color=U["text"]),
+                            ft.Text("Privacidad local", size=12, weight=ft.FontWeight.BOLD, color=U["text"]),
                         ],
                         spacing=6,
                     ),
                     ft.Text(
-                        "Claves solo en RAM salvo «Recordar en este PC». Temporales de sesión: "
-                        f"{size_kb:.0f} KB; se borran al cerrar.",
+                        f"Claves en RAM salvo «Recordar». Temporales: {size_kb:.0f} KB (se limpian al salir).",
                         size=10.5,
                         color=U["muted"],
                     ),
-                    ft.Text(mode_text, size=10, color=U["muted"]),
                 ],
                 spacing=4,
             ),
         )
 
-        close_btn = ft.OutlinedButton(
-            content="Cerrar y Borrar App",
-            icon=ft.Icons.DELETE_FOREVER,
-            on_click=self.confirm_close,
-            tooltip="Cierra la app y borra el ejecutable y los archivos temporales",
-            style=ft.ButtonStyle(
-                color=U["danger"],
-                icon_color=U["danger"],
-                side=ft.BorderSide(1, U["danger"]),
-                shape=ft.RoundedRectangleBorder(radius=10),
-            ),
-        )
-
         footer = ft.Column(
             [
-                ft.Text(f"v{APP_VERSION} · sin nube obligatoria", size=10, color=U["muted"]),
+                ft.Text(f"v{APP_VERSION} · procesamiento local", size=10, color=U["muted"]),
             ],
             spacing=2,
         )
@@ -1008,11 +1013,10 @@ class App:
                     brand,
                     ft.Container(height=4),
                     ft.Column(nav_controls, spacing=5),
-                    ft.Container(height=2),
+                    ft.Container(expand=True),
                     ft.Container(height=1, bgcolor=U["border"]),
                     appearance,
                     privacy_card,
-                    close_btn,
                     footer,
                 ],
                 spacing=11,
@@ -1023,14 +1027,14 @@ class App:
 
     def build_page(self) -> list[Any]:
         controls: list[Any] = []
-        if self.toast is not None:
-            controls.append(self.build_toast())
         if self.busy:
             controls.append(self.build_busy())
         if self.nav == "crear":
             controls.extend(self.build_crear())
         elif self.nav == "editor":
             controls.extend(self.build_editor())
+        elif self.nav == "texto":
+            controls.extend(self.build_texto())
         elif self.nav == "media":
             controls.extend(self.build_multimedia())
         elif self.nav == "excel":
@@ -1297,7 +1301,7 @@ class App:
                                     swatches,
                                 ],
                                 spacing=8,
-                                wrap=True,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
                             ),
                             ft.Text(
                                 "Los archivos .pptx/.docx/.pdf/.xlsx usarán estos colores y tipografías de la plantilla."
@@ -1424,7 +1428,7 @@ class App:
                         [
                             self.btn("Generar documento", ft.Icons.AUTO_AWESOME, lambda e: self.page.run_task(self.generate), "primary", disabled=disabled),
                             self.btn("Crear en blanco", ft.Icons.NOTE_ADD, lambda e: self.page.run_task(self.generate, True), "tonal", disabled=disabled),
-                            self.btn("Rellenar con ejemplo", ft.Icons.RESTORE, self.fill_demo, "text", disabled=disabled),
+                            self.btn("Vaciar todo", ft.Icons.DELETE_SWEEP, self.reset_all_blank, "outline_danger", disabled=disabled),
                         ],
                         spacing=10,
                         wrap=True,
@@ -1506,6 +1510,7 @@ class App:
         try:
             files = await self.file_picker.pick_files(
                 dialog_title="Elige tu plantilla de PowerPoint o Word",
+                file_type=ft.FilePickerFileType.CUSTOM,
                 allowed_extensions=["pptx", "docx"],
                 allow_multiple=False,
             )
@@ -1641,6 +1646,11 @@ class App:
     def _rerender_handler(self, e: Any = None) -> None:
         self.render()
 
+    def reset_all_blank(self, e: Any = None) -> None:
+        self.form = dict(EMPTY_FORM)
+        self.set_document(DocumentModel(title="Documento sin título", palette=self.form["palette"], focus=self.form["focus"]))
+        self.notify("Formulario y documento vaciados.", "info")
+
     def run_anti_ia(self, e: Any = None) -> None:
         if self.busy:
             return
@@ -1674,6 +1684,14 @@ class App:
         self.chart_cache.clear()
         self.notify("Plantilla quitada. El documento usará la paleta seleccionada.", "info")
 
+    def clear_all_sections(self, e: Any = None) -> None:
+        if not self.doc.sections:
+            return
+        self.doc.sections.clear()
+        self.expanded.clear()
+        self.media_target = ""
+        self.notify("Todas las secciones fueron eliminadas.", "info")
+
     def build_editor(self) -> list[Any]:
         U = self.U
         doc = self.doc
@@ -1688,6 +1706,7 @@ class App:
         toolbar_items: list[Any] = [
             self.btn("Añadir sección", ft.Icons.ADD, self.open_add_section_dialog, "primary", disabled=bool(self.busy)),
             self.btn("Aplicar filtro Anti-IA", ft.Icons.AUTO_FIX_HIGH, self.run_anti_ia, "tonal", disabled=bool(self.busy)),
+            self.btn("Vaciar secciones", ft.Icons.DELETE_SWEEP, self.clear_all_sections, "outline_danger", disabled=bool(self.busy) or not doc.sections),
             self.dropdown(
                 "Paleta del documento",
                 [(p.name, p.name) for p in PALETTES],
@@ -1880,8 +1899,28 @@ class App:
     def toggle_expanded(self, section_id: str) -> None:
         if section_id in self.expanded:
             self.expanded.discard(section_id)
+            expanded = False
         else:
             self.expanded.add(section_id)
+            expanded = True
+        refs = self._section_ui.get(section_id)
+        if refs is not None:
+            body_wrap, chevron, card_ctl = refs
+            if expanded and not body_wrap.controls:
+                sec = next((s for s in self.doc.sections if s.id == section_id), None)
+                if sec is not None:
+                    body_wrap.controls = [
+                        ft.Container(height=1, bgcolor=self.U["border"]),
+                        self._section_body(sec),
+                    ]
+            body_wrap.visible = expanded
+            chevron.icon = ft.Icons.EXPAND_LESS if expanded else ft.Icons.EXPAND_MORE
+            chevron.tooltip = "Plegar" if expanded else "Desplegar"
+            try:
+                card_ctl.update()
+                return
+            except Exception:
+                pass
         self.render()
 
     def move_section(self, idx: int, delta: int) -> None:
@@ -2067,6 +2106,13 @@ class App:
         if section.table is not None and section.kind in ("table", "content"):
             header_children.append(ft.Icon(ft.Icons.TABLE_CHART, size=17, color=U["muted"]))
 
+        chevron_btn = self.icon_btn(
+            ft.Icons.EXPAND_LESS if expanded else ft.Icons.EXPAND_MORE,
+            lambda e, sid=section.id: self.toggle_expanded(sid),
+            "Plegar" if expanded else "Desplegar",
+            color=U["primary"],
+            icon_size=20,
+        )
         actions: list[Any] = [
             self.icon_btn(ft.Icons.ARROW_UPWARD, lambda e, i=idx: self.move_section(i, -1), "Subir sección", disabled=idx == 0, icon_size=18),
             self.icon_btn(
@@ -2077,21 +2123,17 @@ class App:
                 icon_size=18,
             ),
             self.icon_btn(ft.Icons.COPY, lambda e, s=section: self.duplicate_section(s), "Duplicar sección", icon_size=18),
-            self.icon_btn(
-                ft.Icons.EXPAND_LESS if expanded else ft.Icons.EXPAND_MORE,
-                lambda e, sid=section.id: self.toggle_expanded(sid),
-                "Plegar" if expanded else "Desplegar",
-                color=U["primary"],
-                icon_size=20,
-            ),
+            chevron_btn,
             self.icon_btn(ft.Icons.DELETE_OUTLINE, lambda e, s=section: self.delete_section(s), "Eliminar sección", color=U["danger"], icon_size=18),
         ]
         header = ft.Row(header_children + actions, spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER)
-        card_children: list[Any] = [header]
-        if expanded:
-            card_children.append(ft.Container(height=1, bgcolor=U["border"]))
-            card_children.append(self._section_body(section))
-        return self.card(ft.Column(card_children, spacing=12), padding=16)
+        body_controls: list[Any] = (
+            [ft.Container(height=1, bgcolor=U["border"]), self._section_body(section)] if expanded else []
+        )
+        body_wrap = ft.Column(body_controls, spacing=12, visible=expanded)
+        card_ctl = self.card(ft.Column([header, body_wrap], spacing=12), padding=16)
+        self._section_ui[section.id] = (body_wrap, chevron_btn, card_ctl)
+        return card_ctl
 
     def _section_body(self, section: Section) -> ft.Column:
         U = self.U
@@ -2363,6 +2405,7 @@ class App:
         try:
             files = await self.file_picker.pick_files(
                 dialog_title="Elegir imagen",
+                file_type=ft.FilePickerFileType.CUSTOM,
                 allowed_extensions=["png", "jpg", "jpeg", "webp", "bmp", "gif"],
                 allow_multiple=False,
             )
@@ -2729,6 +2772,8 @@ class App:
         if cached is not None:
             return cached
         out = self.session_dir / "ui_cache" / f"chart_{key}.png"
+        from core.charts import render_chart_png
+
         rendered = render_chart_png(spec, palette, out, width=6.4, height=3.6, dpi=120)
         if not rendered:
             return ""
@@ -2744,6 +2789,8 @@ class App:
 
     def sheet_chart_preview_uri(self, sheet: SheetModel) -> str:
         try:
+            from core.charts import resolve_sheet_chart
+
             spec = resolve_sheet_chart(sheet)
         except Exception:
             spec = None
@@ -2799,6 +2846,366 @@ class App:
             self.mermaid_code = media_extractor.MERMAID_EXAMPLES[key]
         self.mermaid_preview = None
         self.render()
+
+    # -- Texto & Anti-IA (estudio de redacción) -------------------------------
+
+    def set_texto_mode(self, mode: str) -> None:
+        if self.texto_mode == mode:
+            return
+        self.texto_mode = mode
+        if self.texto_raw.strip():
+            self.run_texto_anti_ia(notify=False)
+        self.render()
+
+    def load_texto_example(self, e: Any = None) -> None:
+        self.texto_raw = (
+            "En el dinámico mundo actual, es crucial potenciar nuestras sinergias "
+            "para llevar el negocio al siguiente nivel.\n\n"
+            "Cabe destacar que implementar una plataforma robusta y de vanguardia "
+            "juega un papel fundamental para reducir costes operativos un 25% y "
+            "acelerar las entregas al cliente en menos de 48 horas.\n\n"
+            "En conclusión, aprovechar al máximo estos datos nos permitirá tomar "
+            "decisiones más rápidas de cara al futuro."
+        )
+        self.run_texto_anti_ia(notify=False)
+        self.notify("Ejemplo cargado y procesado con el filtro Anti-IA.", "info", render=False)
+        self.render()
+
+    def analyze_texto_ai(self, e: Any = None) -> None:
+        if not self.texto_raw.strip():
+            self.notify("Pega o escribe un texto primero para analizarlo.", "info")
+            return
+        sig = anti_ia.analyze_ai_signals(self.texto_raw)
+        self.texto_detected = list(sig["detected_cliches"])
+        score = sig["score"]
+        level = sig["level"]
+        kind = "error" if score >= 55 else ("info" if score >= 25 else "ok")
+        self.notify(f"Detector IA: {score}% ({level}) · {len(sig['reasons'])} señal(es) detectada(s).", kind)
+
+    def clear_texto_input(self, e: Any = None) -> None:
+        self.texto_raw = ""
+        self.texto_detected = []
+        self.render()
+
+    def clear_texto_output(self, e: Any = None) -> None:
+        self.texto_title = ""
+        self.texto_output = ""
+        self.texto_notes = ""
+        self.texto_changes = []
+        self.texto_bullets = []
+        self.render()
+
+    def clear_texto(self, e: Any = None) -> None:
+        self.texto_raw = ""
+        self.texto_title = ""
+        self.texto_output = ""
+        self.texto_notes = ""
+        self.texto_changes = []
+        self.texto_detected = []
+        self.texto_bullets = []
+        self.render()
+
+    def run_texto_anti_ia(self, e: Any = None, notify: bool = True) -> None:
+        res = anti_ia.process_free_text(self.texto_raw, mode=self.texto_mode, title_hint=self.texto_title)
+        self.texto_title = res["title"]
+        self.texto_output = res["cleaned_text"]
+        self.texto_notes = res["notes"]
+        self.texto_changes = res["changes"]
+        self.texto_detected = res["detected_cliches"]
+        self.texto_bullets = res["bullets"]
+        if notify:
+            if not self.texto_raw.strip():
+                self.notify("Pega o escribe un texto primero para procesarlo.", "info", render=False)
+            elif self.texto_changes:
+                self.notify(f"Anti-IA aplicado: {anti_ia.summarize_changes(self.texto_changes)}.", "ok", render=False)
+            else:
+                self.notify("Texto verificado: no se detectaron clichés de IA.", "ok", render=False)
+            self.render()
+
+    async def copy_texto_output(self, e: Any = None) -> None:
+        text = self.texto_output.strip()
+        if not text:
+            self.notify("No hay resultado para copiar todavía.", "info")
+            return
+        try:
+            res = self.page.set_clipboard(text)
+            if inspect.isawaitable(res):
+                await res
+            self.notify("Texto copiado al portapapeles.", "ok")
+        except Exception as exc:
+            self.notify(f"No se pudo copiar: {str(exc)[:100]}", "error")
+
+    def send_texto_to_doc(self, e: Any = None) -> None:
+        output = self.texto_output.strip()
+        if not output and not self.texto_title.strip():
+            self.notify("Procesa o escribe un texto en el resultado antes de añadirlo.", "info")
+            return
+        bullets: list[str] = []
+        body = ""
+        if self.texto_mode == "executive":
+            for line in output.splitlines():
+                clean_line = re.sub(r"^\s*[-•*]\s*", "", line).strip()
+                if clean_line:
+                    bullets.append(clean_line)
+            bullets = bullets[: anti_ia.MAX_BULLETS]
+        else:
+            body = output
+        sec = Section(
+            id=new_id("sec"),
+            kind="content",
+            layout="bullets" if bullets else "auto",
+            title=self.texto_title.strip() or "Nueva sección",
+            body=body,
+            bullets=bullets,
+            notes=self.texto_notes.strip(),
+        )
+        insert_at = len(self.doc.sections)
+        if insert_at > 0 and self.doc.sections[-1].kind == "closing":
+            insert_at -= 1
+        self.doc.sections.insert(insert_at, sec)
+        self.expanded.add(sec.id)
+        if not self.media_target:
+            self.media_target = sec.id
+        self.notify(f"Sección «{sec.title}» añadida al documento. Puedes verla en Editor.", "ok")
+
+    def build_texto(self) -> list[Any]:
+        U = self.U
+        controls: list[Any] = [
+            self.page_header(
+                "Texto y Filtro Anti-IA",
+                "Pega o escribe cualquier texto, elimina clichés y relleno de IA, edita el resultado e insértalo en tu documento.",
+            )
+        ]
+
+        modes = [
+            ("clean", "Limpieza directa", ft.Icons.CLEANING_SERVICES),
+            ("executive", "Ejecutivo (3 viñetas)", ft.Icons.FORMAT_LIST_BULLETED),
+            ("summary", "Título + Resumen", ft.Icons.SHORT_TEXT),
+        ]
+        mode_pills = [
+            self.pill(label, self.texto_mode == key, lambda e, k=key: self.set_texto_mode(k), icon=icon)
+            for key, label, icon in modes
+        ]
+        top_bar = self.card(
+            ft.Row(
+                [
+                    ft.Row(mode_pills, wrap=True, spacing=8, run_spacing=8, expand=True),
+                    self.btn("Borrar todo", ft.Icons.DELETE_SWEEP, self.clear_texto, "outline_danger"),
+                ],
+                spacing=10,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            padding=14,
+        )
+        controls.append(top_bar)
+
+        sig_in = anti_ia.analyze_ai_signals(self.texto_raw)
+        detected = list(sig_in["detected_cliches"])
+        in_score = sig_in["score"]
+        in_level = sig_in["level"]
+        in_reasons = list(sig_in["reasons"])
+
+        raw_words = len([w for w in self.texto_raw.split() if w])
+        out_words = len([w for w in self.texto_output.split() if w])
+        sig_out = anti_ia.analyze_ai_signals(self.texto_output)
+        out_banned = list(sig_out["detected_cliches"])
+        out_score = sig_out["score"]
+
+        if self.texto_raw.strip():
+            if in_score >= 55:
+                b_color, b_bg = U["danger"], U["danger_bg"]
+            elif in_score >= 25:
+                b_color, b_bg = U["warning"], U["warning_bg"]
+            else:
+                b_color, b_bg = U["success"], U["success_bg"]
+            in_badge = ft.Container(
+                bgcolor=b_bg,
+                border_radius=12,
+                padding=ft.Padding.symmetric(horizontal=10, vertical=4),
+                border=ft.Border.all(1, b_color),
+                content=ft.Text(
+                    f"Señales IA: {in_score}% ({in_level})",
+                    size=11,
+                    weight=ft.FontWeight.W_600,
+                    color=b_color,
+                ),
+            )
+        else:
+            in_badge = ft.Container(
+                bgcolor=U["surface_alt"],
+                border_radius=12,
+                padding=ft.Padding.symmetric(horizontal=10, vertical=4),
+                border=ft.Border.all(1, U["border"]),
+                content=ft.Text(f"{raw_words} palabras", size=11, color=U["muted"]),
+            )
+
+        left_children: list[Any] = [
+            ft.Row(
+                [
+                    ft.Text("1. Texto original", size=15.5, weight=ft.FontWeight.BOLD, color=U["text"], expand=True),
+                    in_badge,
+                ],
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            self.text_field(
+                "Pega o escribe tu texto aquí",
+                self.texto_raw,
+                lambda e: setattr(self, "texto_raw", e.control.value or ""),
+                hint="Pega o escribe un cuento, borrador, correo, texto generado por IA o notas…",
+                multiline=True,
+                min_lines=13,
+                max_lines=22,
+            ),
+        ]
+        if in_reasons:
+            left_children.append(
+                ft.Container(
+                    bgcolor=U["surface_alt"],
+                    border_radius=10,
+                    padding=10,
+                    border=ft.Border.all(1, U["border"]),
+                    content=ft.Column(
+                        [
+                            ft.Text("Señales de IA detectadas:", size=11.5, weight=ft.FontWeight.W_600, color=U["text"]),
+                            ft.Text("\n".join(f"• {r}" for r in in_reasons[:5]), size=11, color=U["muted"]),
+                        ],
+                        spacing=4,
+                    ),
+                )
+            )
+        if detected:
+            chips = [
+                ft.Container(
+                    bgcolor=U["warning_bg"],
+                    border_radius=8,
+                    padding=ft.Padding.symmetric(horizontal=8, vertical=3),
+                    border=ft.Border.all(1, U["warning"]),
+                    content=ft.Text(term, size=11, color=U["warning"], weight=ft.FontWeight.W_600),
+                )
+                for term in detected[:8]
+            ]
+            left_children.append(ft.Row(chips, wrap=True, spacing=6, run_spacing=6))
+        left_children.append(
+            ft.Row(
+                [
+                    self.btn("Detectar IA", ft.Icons.RADAR, self.analyze_texto_ai, "tonal"),
+                    self.btn("Aplicar filtro Anti-IA", ft.Icons.AUTO_FIX_HIGH, self.run_texto_anti_ia, "primary"),
+                    self.btn("Borrar texto", ft.Icons.DELETE_OUTLINE, self.clear_texto_input, "outline_danger"),
+                ],
+                wrap=True,
+                spacing=8,
+            )
+        )
+        left_card = self.card(ft.Column(left_children, spacing=12), expand=1)
+
+        if self.texto_output.strip() and not out_banned and out_score < 25:
+            out_badge = ft.Container(
+                bgcolor=U["success_bg"],
+                border_radius=12,
+                padding=ft.Padding.symmetric(horizontal=10, vertical=4),
+                border=ft.Border.all(1, U["success"]),
+                content=ft.Text(f"Limpio · IA {out_score}% · {out_words} pal.", size=11, weight=ft.FontWeight.W_600, color=U["success"]),
+            )
+        elif self.texto_output.strip() and (out_banned or out_score >= 25):
+            out_badge = ft.Container(
+                bgcolor=U["warning_bg"],
+                border_radius=12,
+                padding=ft.Padding.symmetric(horizontal=10, vertical=4),
+                border=ft.Border.all(1, U["warning"]),
+                content=ft.Text(f"IA {out_score}% · {out_words} pal.", size=11, weight=ft.FontWeight.W_600, color=U["warning"]),
+            )
+        else:
+            out_badge = ft.Container(
+                bgcolor=U["surface_alt"],
+                border_radius=12,
+                padding=ft.Padding.symmetric(horizontal=10, vertical=4),
+                border=ft.Border.all(1, U["border"]),
+                content=ft.Text("Esperando texto", size=11, color=U["muted"]),
+            )
+
+        right_children: list[Any] = [
+            ft.Row(
+                [
+                    ft.Text("2. Resultado editable", size=15.5, weight=ft.FontWeight.BOLD, color=U["text"], expand=True),
+                    out_badge,
+                ],
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            self.text_field(
+                "Título sugerido (editable)",
+                self.texto_title,
+                lambda e: setattr(self, "texto_title", e.control.value or ""),
+                hint="Título orientado a resultados…",
+            ),
+            self.text_field(
+                "Texto editado (puedes modificarlo libremente)",
+                self.texto_output,
+                lambda e: setattr(self, "texto_output", e.control.value or ""),
+                hint="Aquí aparecerá el texto limpio y listo para escribir, editar o copiar…",
+                multiline=True,
+                min_lines=11,
+                max_lines=18,
+            ),
+        ]
+        if self.texto_notes or self.texto_mode in ("executive", "summary"):
+            right_children.append(
+                self.text_field(
+                    "Notas del orador / detalle adicional",
+                    self.texto_notes,
+                    lambda e: setattr(self, "texto_notes", e.control.value or ""),
+                    hint="Contenido extendido que se guarda en Notas…",
+                    multiline=True,
+                    min_lines=2,
+                    max_lines=5,
+                )
+            )
+        if self.texto_changes:
+            shown_changes = "\n".join(f"• {c}" for c in self.texto_changes[:5])
+            if len(self.texto_changes) > 5:
+                shown_changes += f"\n… y {len(self.texto_changes) - 5} más"
+            right_children.append(
+                ft.Container(
+                    bgcolor=U["surface_alt"],
+                    border_radius=10,
+                    padding=10,
+                    border=ft.Border.all(1, U["border"]),
+                    content=ft.Column(
+                        [
+                            ft.Text(
+                                f"Ajustes aplicados ({len(self.texto_changes)}):",
+                                size=11.5,
+                                weight=ft.FontWeight.W_600,
+                                color=U["text"],
+                            ),
+                            ft.Text(shown_changes, size=11, color=U["muted"]),
+                        ],
+                        spacing=4,
+                    ),
+                )
+            )
+        right_children.append(
+            ft.Row(
+                [
+                    self.btn("Copiar resultado", ft.Icons.CONTENT_COPY, self.copy_texto_output, "outline"),
+                    self.btn("Añadir al documento", ft.Icons.ADD_TO_QUEUE, self.send_texto_to_doc, "tonal"),
+                    self.btn("Borrar resultado", ft.Icons.DELETE_OUTLINE, self.clear_texto_output, "outline_danger"),
+                    self.btn("Ir al Editor", ft.Icons.EDIT_NOTE, lambda e: self.go("editor"), "text"),
+                ],
+                wrap=True,
+                spacing=8,
+                run_spacing=8,
+            )
+        )
+        right_card = self.card(ft.Column(right_children, spacing=12), expand=1)
+
+        controls.append(
+            ft.Row(
+                [left_card, right_card],
+                spacing=16,
+                vertical_alignment=ft.CrossAxisAlignment.START,
+            )
+        )
+        return controls
 
     def build_multimedia(self) -> list[Any]:
         U = self.U
@@ -3078,6 +3485,7 @@ class App:
         try:
             files = await self.file_picker.pick_files(
                 dialog_title="Elige archivos para extraer imágenes y tablas",
+                file_type=ft.FilePickerFileType.CUSTOM,
                 allowed_extensions=["pdf", "pptx", "docx", "xlsx"],
                 allow_multiple=True,
             )
@@ -3801,6 +4209,12 @@ class App:
 
     # -- página Excel ------------------------------------------------------------
 
+    def clear_sheet_cells(self, sheet: SheetModel) -> None:
+        sheet.rows = [["" for _ in sheet.headers] for _ in sheet.rows]
+        sheet.total_rows = []
+        self.chart_cache.clear()
+        self.notify("Celdas de la hoja vaciadas.", "info")
+
     def build_excel(self) -> list[Any]:
         U = self.U
         disabled = bool(self.busy)
@@ -3886,7 +4300,6 @@ class App:
                             self.btn("Eliminar hoja", ft.Icons.DELETE_OUTLINE, lambda e, i=self.active_sheet: self.ask_delete_sheet(i), "outline_danger", disabled=disabled),
                         ],
                         spacing=10,
-                        wrap=True,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
                     self.text_field(
@@ -3910,11 +4323,44 @@ class App:
         formats = [sheet.column_formats.get(h, "text") for h in sheet.headers]
 
         def col_width(c: int) -> float:
-            return 200 if c == 0 else 132
+            return 210 if c == 0 else 136
 
         grid_rows: list[Any] = []
-        # Cabeceras
-        header_cells: list[Any] = [ft.Container(width=38)]
+        # Letras de columna estilo Excel (A, B, C...)
+        col_letter_cells: list[Any] = [
+            ft.Container(
+                width=42,
+                height=26,
+                bgcolor=U["surface_alt"],
+                border=ft.Border.all(1, U["border"]),
+                alignment=ft.Alignment.CENTER,
+                content=ft.Text("", size=11, color=U["muted"]),
+            )
+        ]
+        for c in range(len(sheet.headers)):
+            col_letter_cells.append(
+                ft.Container(
+                    width=col_width(c),
+                    height=26,
+                    bgcolor=U["surface_alt"],
+                    border=ft.Border.all(1, U["border"]),
+                    alignment=ft.Alignment.CENTER,
+                    content=ft.Text(index_to_col(c), size=11, weight=ft.FontWeight.BOLD, color=U["muted"]),
+                )
+            )
+        grid_rows.append(ft.Row(col_letter_cells, spacing=0, vertical_alignment=ft.CrossAxisAlignment.CENTER))
+
+        # Fila 1: Cabeceras
+        header_cells: list[Any] = [
+            ft.Container(
+                width=42,
+                height=38,
+                bgcolor=U["surface_alt"],
+                border=ft.Border.all(1, U["border"]),
+                alignment=ft.Alignment.CENTER,
+                content=ft.Text("1", size=11, weight=ft.FontWeight.BOLD, color=U["muted"]),
+            )
+        ]
         for c, header in enumerate(sheet.headers):
             initial = header
             on_change, on_blur = self._sheet_header_handlers(sheet, c, initial)
@@ -3927,7 +4373,7 @@ class App:
                     dense=True,
                     text_size=12,
                     content_padding=ft.Padding.symmetric(horizontal=8, vertical=8),
-                    border=self.input_border(8),
+                    border=self.input_border(0),
                     filled=True,
                     bgcolor=self.tint(U["primary"], 0.88),
                     color=U["text"],
@@ -3936,14 +4382,16 @@ class App:
                     text_style=ft.TextStyle(size=12, color=U["text"], weight=ft.FontWeight.BOLD),
                 )
             )
-        grid_rows.append(ft.Row(header_cells, spacing=6, vertical_alignment=ft.CrossAxisAlignment.START))
+        grid_rows.append(ft.Row(header_cells, spacing=0, vertical_alignment=ft.CrossAxisAlignment.START))
 
         for r, row in enumerate(sheet.rows):
             is_total = r in sheet.total_rows
             row_cells: list[Any] = [
                 ft.Container(
-                    width=38,
-                    padding=ft.Padding.only(top=6),
+                    width=42,
+                    bgcolor=U["surface_alt"],
+                    border=ft.Border.all(1, U["border"]),
+                    padding=ft.Padding.symmetric(vertical=4),
                     alignment=ft.Alignment.CENTER,
                     content=ft.Column(
                         [
@@ -3953,7 +4401,8 @@ class App:
                                 on_change=lambda e, ri=r, s=sheet: self.toggle_total_row(s, ri, bool(e.control.value)),
                                 tooltip="Marcar como fila de totales",
                                 active_color=U["primary"],
-                                width=24,
+                                width=22,
+                                height=20,
                             ),
                         ],
                         spacing=0,
@@ -3979,7 +4428,7 @@ class App:
                     dense=True,
                     text_size=12,
                     content_padding=ft.Padding.symmetric(horizontal=8, vertical=7),
-                    border=self.input_border(8),
+                    border=self.input_border(0),
                     filled=True,
                     bgcolor=(self.tint(U["warning"], 0.82) if is_total else U["input_bg"]),
                     color=U["text"],
@@ -3990,11 +4439,11 @@ class App:
                     kwargs["helper"] = display
                     kwargs["helper_style"] = ft.TextStyle(size=10, color=U["danger"] if is_error else U["primary"])
                 row_cells.append(ft.TextField(**kwargs))
-            grid_rows.append(ft.Row(row_cells, spacing=6, vertical_alignment=ft.CrossAxisAlignment.START))
+            grid_rows.append(ft.Row(row_cells, spacing=0, vertical_alignment=ft.CrossAxisAlignment.START))
 
         grid = ft.Row(
             scroll=ft.ScrollMode.AUTO,
-            controls=[ft.Column(grid_rows, spacing=6)],
+            controls=[ft.Column(grid_rows, spacing=0)],
         )
         grid_buttons = ft.Row(
             [
@@ -4003,6 +4452,7 @@ class App:
                 self.btn("Quitar última fila", ft.Icons.REMOVE, lambda e, s=sheet: self.sheet_remove_row(s), "outline", disabled=not sheet.rows),
                 self.btn("Quitar última columna", ft.Icons.REMOVE, lambda e, s=sheet: self.sheet_remove_column(s), "outline", disabled=len(sheet.headers) <= 1),
                 self.btn("Recalcular", ft.Icons.CALCULATE, self.recalc_sheet, "tonal"),
+                self.btn("Limpiar celdas", ft.Icons.DELETE_SWEEP, lambda e, s=sheet: self.clear_sheet_cells(s), "outline_danger", disabled=not sheet.rows),
             ],
             spacing=8,
             wrap=True,
@@ -4143,7 +4593,6 @@ class App:
                 ),
             ],
             spacing=10,
-            wrap=True,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
         series_pills: list[Any] = []
@@ -4177,7 +4626,6 @@ class App:
                             self.btn("Quitar gráfico", ft.Icons.DELETE_OUTLINE, lambda e, s=sheet: self.remove_sheet_chart(s), "outline_danger", disabled=disabled),
                         ],
                         spacing=8,
-                        wrap=True,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
                     controls_row,
@@ -4278,7 +4726,7 @@ class App:
                                 ],
                                 spacing=10,
                             ),
-                            ft.Text(meta["desc"], size=11.5, color=U["muted"], expand=True),
+                            ft.Text(meta["desc"], size=11.5, color=U["muted"]),
                             self.btn(
                                 meta["button"],
                                 ft.Icons.FILE_DOWNLOAD,
@@ -4329,7 +4777,6 @@ class App:
                     self.btn("Exportar paquete completo", ft.Icons.DRIVE_FILE_MOVE, lambda e: self.page.run_task(self.export_package), "tonal", disabled=disabled),
                 ],
                 spacing=12,
-                wrap=True,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             )
         ]
@@ -4452,14 +4899,24 @@ class App:
 
     def _export_sync(self, fmt: str, path: str) -> str:
         if fmt == "pptx":
+            from core.pptx_builder import build_pptx
+
             return build_pptx(self.doc, path, self.session_dir)
         if fmt == "docx":
+            from core.docx_builder import build_docx
+
             return build_docx(self.doc, path, self.session_dir)
         if fmt == "xlsx":
+            from core.xlsx_builder import build_xlsx
+
             return build_xlsx(self.doc, path)
         if fmt == "pdf_report":
+            from core.pdf_exporter import export_pdf
+
             return export_pdf(self.doc, path, mode="report", session_dir=self.session_dir)
         if fmt == "pdf_slides":
+            from core.pdf_exporter import export_pdf
+
             return export_pdf(self.doc, path, mode="slides", session_dir=self.session_dir)
         raise ValueError(f"Formato no soportado: {fmt}")
 
@@ -4509,6 +4966,7 @@ class App:
             picked = await self.file_picker.save_file(
                 dialog_title=f"Guardar {meta['title']}",
                 file_name=filename,
+                file_type=ft.FilePickerFileType.CUSTOM,
                 allowed_extensions=[meta["ext"]],
             )
         except Exception as exc:
@@ -4578,7 +5036,7 @@ class App:
         # 1 · Render de todas las páginas y pestañas
         for dark in (False, True):
             self.dark = dark
-            for nav in ("crear", "editor", "media", "excel", "export"):
+            for nav in ("crear", "editor", "texto", "media", "excel", "export"):
                 self.nav = nav
                 try:
                     self.render()
@@ -4671,6 +5129,20 @@ class App:
         except Exception as exc:
             fail("anti-IA", exc)
 
+        try:
+            self.nav = "texto"
+            self.load_texto_example()
+            self.set_texto_mode("executive")
+            before_sec = len(self.doc.sections)
+            self.send_texto_to_doc()
+            if len(self.doc.sections) != before_sec + 1:
+                raise AssertionError("send_texto_to_doc no añadió la sección")
+            if anti_ia.find_banned(self.texto_output):
+                raise AssertionError("texto_output aún contiene clichés")
+            ok(f"texto & anti-IA: ejemplo procesado en modo ejecutivo y añadido al documento")
+        except Exception as exc:
+            fail("texto & anti-IA", exc)
+
         # 4 · Excel
         try:
             self.nav = "excel"
@@ -4706,6 +5178,8 @@ class App:
             if sheet.chart.chart_type == "bar":
                 self.set_sheet_chart_type(sheet, "line")
             self.set_sheet_chart_stacked(sheet, True)
+            from core.charts import resolve_sheet_chart
+
             spec = resolve_sheet_chart(sheet)
             chart_uri = self.sheet_chart_preview_uri(sheet)
             self.render()
@@ -4783,6 +5257,9 @@ def main(page: ft.Page) -> None:
     page.title = APP_NAME
     page.padding = ft.Padding.all(0)
     page.spacing = 0
+    page.theme_mode = ft.ThemeMode.LIGHT
+    page.theme = ft.Theme(color_scheme_seed=UI_LIGHT["primary"], use_material3=True)
+    page.dark_theme = ft.Theme(color_scheme_seed=UI_DARK["primary"], use_material3=True)
     page.bgcolor = UI_LIGHT["bg"]
     try:
         page.window.width = 1420

@@ -10,12 +10,21 @@ $env:PYTHONIOENCODING = "utf-8"
 Write-Host "Instalando PyInstaller..." -ForegroundColor Cyan
 uv pip install pyinstaller
 
+if (-not (Test-Path "assets\flet-windows.zip")) {
+    Write-Host "Empaquetando el cliente de escritorio de Flet..." -ForegroundColor Cyan
+    uv run python bundle_flet_client.py
+}
+
 Write-Host "Empaquetando DocuStudio Pro (.exe, modo ventana)..." -ForegroundColor Cyan
 pyinstaller `
+    --noconfirm `
     --name "DocuStudio Pro" `
     --onedir `
     --windowed `
+    --icon "assets\docustudio.ico" `
+    --collect-data flet `
     --add-data "core;core" `
+    --add-data "assets\flet-windows.zip;flet_desktop\app" `
     --add-data "ARCHITECTURE.md;." `
     --add-data "README.md;." `
     --add-data "MEMORY.md;." `
@@ -23,4 +32,4 @@ pyinstaller `
 
 Write-Host "Listo." -ForegroundColor Green
 Write-Host "El ejecutable queda en: dist`\DocuStudio Pro\DocuStudio Pro.exe" -ForegroundColor Green
-Write-Host "Copia toda la carpeta dist\DocuStudio Pro a donde quieras y ejecuta DocuStudio Pro.exe" -ForegroundColor Green
+Write-Host "Para instalarlo en el PC con acceso directo en el escritorio: .\install.ps1" -ForegroundColor Green

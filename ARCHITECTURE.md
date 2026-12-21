@@ -101,6 +101,9 @@ sequenceDiagram
 | `core/pdf_exporter.py` | PDF con ReportLab: informe A4 + diapositivas 16:9, sin Office. |
 | `core/privacy.py` | Carpeta temporal de sesión, limpieza automática, almacenamiento opcional de claves y script de autodestrucción. |
 | `tests/test_core.py` | Pruebas automáticas del núcleo: anti-IA, fórmulas, paletas, builders (5 formatos), extractor local y privacidad. |
+| `assets/docustudio.ico` | Icono de la app: se incrusta en el `.exe` y lo usan los accesos directos. |
+| `bundle_flet_client.py` | Comprime el cliente de escritorio de Flet (`~\.flet\client\flet-desktop-full-*`) en `assets\flet-windows.zip`; el spec lo incrusta en `_internal\flet_desktop\app` y `collect_data_files('flet')` añade los JSON de iconos. |
+| `build_exe.ps1` / `install.ps1` / `uninstall.ps1` | Empaquetado con PyInstaller, instalación en `%LOCALAPPDATA%\Programs\DocuStudio Pro` con accesos directos en Escritorio e Inicio, y desinstalación. |
 
 Prueba de extremo a extremo de la interfaz: `uv run python main.py --smoke` (o `DOCUSTUDIO_SMOKE=1`) recorre las cinco pestañas en claro y oscuro, genera, edita, exporta los cinco formatos y el paquete a `%TEMP%\docustudio_smoke`, pasa el extractor sobre los archivos generados y cierra la ventana.
 

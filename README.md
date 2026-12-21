@@ -29,6 +29,22 @@ Tests unitarios:
 uv run python -m unittest discover -s tests -v
 ```
 
+## Instalar como app de escritorio (Windows)
+
+Empaqueta el ejecutable, lo instala en `%LOCALAPPDATA%\Programs\DocuStudio Pro` y crea el acceso directo **DocuStudio Pro** en el Escritorio y en Inicio > Apps:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\build_exe.ps1
+.\install.ps1
+```
+
+- El icono de la app está en `assets\docustudio.ico` y se incrusta en el `.exe`.
+- `bundle_flet_client.py` empaqueta el cliente de escritorio de Flet (`assets\flet-windows.zip`, ignorado por git) dentro del `.exe`, para que la app instalada abra sin descargar nada ni depender de la caché de desarrollo. Si el zip no existe, `build_exe.ps1` lo genera a partir de `~\.flet\client\`.
+- `install.ps1` se puede volver a ejecutar tras cada `build_exe.ps1` para actualizar la copia instalada (cierra la app si está abierta).
+- `uninstall.ps1` borra la copia instalada, los accesos directos y los ajustes guardados (`%APPDATA%\DocuStudioPro`).
+- «Cerrar y Borrar App» en la versión instalada elimina también el `.exe`, `_internal`, la carpeta instalada y los accesos directos.
+
 ## Las cinco pestañas
 
 | Pestaña | Qué hace |
@@ -149,6 +165,11 @@ core/docx_builder.py     Exportador .docx
 core/xlsx_builder.py     Exportador .xlsx con fórmulas y gráficos nativos
 core/pdf_exporter.py     Exportador PDF (informe A4 y diapositivas 16:9)
 core/privacy.py          Sesión temporal, claves opcionales y autodestrucción del .exe
+assets/docustudio.ico    Icono de la app (ventana, .exe y accesos directos)
+bundle_flet_client.py    Comprime el cliente Flet en assets/flet-windows.zip para incrustarlo
+build_exe.ps1            Empaqueta el .exe con PyInstaller (icono y cliente Flet incluidos)
+install.ps1              Instala en %LOCALAPPDATA%\Programs y crea accesos directos
+uninstall.ps1            Desinstala la copia local, accesos directos y ajustes
 ARCHITECTURE.md          Diagramas de arquitectura y flujo
 MEMORY.md                Registro breve de cambios del proyecto
 ```

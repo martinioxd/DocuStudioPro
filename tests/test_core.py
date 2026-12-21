@@ -69,6 +69,45 @@ class AntiIATests(unittest.TestCase):
             self.assertGreaterEqual(len(doc.sections), 3)
             self.assertEqual(anti_ia.audit_document(doc), [], f"tono {tone}")
 
+    def test_process_free_text_modos(self) -> None:
+        raw = (
+            "En el dinámico mundo actual, es crucial potenciar nuestras sinergias "
+            "para llevar el proyecto al siguiente nivel.\n\n"
+            "Cabe destacar que una plataforma robusta reduce costes un 25% y "
+            "acelera las entregas al cliente en menos de 48 horas."
+        )
+        res_clean = anti_ia.process_free_text(raw, mode="clean")
+        self.assertTrue(res_clean["detected_cliches"])
+        self.assertEqual(res_clean["remaining_issues"], [])
+        self.assertTrue(res_clean["changes"])
+        self.assertIn("25%", res_clean["cleaned_text"])
+
+        res_exec = anti_ia.process_free_text(raw, mode="executive")
+        self.assertLessEqual(len(res_exec["bullets"]), anti_ia.MAX_BULLETS)
+        self.assertEqual(res_exec["remaining_issues"], [])
+        for b in res_exec["bullets"]:
+            self.assertLessEqual(len(b.split()), anti_ia.MAX_BULLET_WORDS)
+
+        res_sum = anti_ia.process_free_text(raw, mode="summary")
+        self.assertTrue(res_sum["title"])
+        self.assertEqual(res_sum["remaining_issues"], [])
+
+    def test_detector_ia_en_cuento(self) -> None:
+        story = (
+            "Había una vez, en un pequeño pueblo, una joven que miraba el cielo bajo un cielo estrellado. "
+            "Sin dudarlo, siguió el misterioso resplandor que susurraba su nombre en lo más profundo del bosque. "
+            "Con el paso del tiempo, su corazón latía con fuerza y sus ojos brillaron al descubrir una valiosa lección. "
+            "Y así fue como entendió el verdadero significado de la amistad."
+        )
+        sig = anti_ia.analyze_ai_signals(story)
+        self.assertGreaterEqual(sig["score"], 55)
+        self.assertEqual(sig["level"], "Alto")
+        self.assertTrue(sig["detected_cliches"])
+
+        res = anti_ia.process_free_text(story, mode="clean")
+        self.assertLess(res["signals_after"]["score"], sig["score"])
+        self.assertEqual(res["remaining_issues"], [])
+
 
 class FormulaTests(unittest.TestCase):
     def test_referencias_y_funciones(self) -> None:

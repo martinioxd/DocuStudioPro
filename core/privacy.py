@@ -221,6 +221,8 @@ def build_erase_script(exe_path: str) -> str:
         ")",
         "goto end",
         ":removed",
+        # Quita tambien los accesos directos creados por install.ps1 (Escritorio e Inicio)
+        "powershell -NoProfile -ExecutionPolicy Bypass -Command \"$dirs=@([Environment]::GetFolderPath('Desktop'),[Environment]::GetFolderPath('Programs')); foreach($d in $dirs){$f=Join-Path $d 'DocuStudio Pro.lnk'; if(Test-Path -LiteralPath $f){Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue}}\" >nul 2>&1",
         f'if exist "{internal_q}" rmdir /s /q "{internal_q}" >nul 2>&1',
         f'rmdir "{dir_q}" >nul 2>&1',
         ":end",

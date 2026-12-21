@@ -1,11 +1,15 @@
 # -*- mode: python ; coding: utf-8 -*-
+from PyInstaller.utils.hooks import collect_data_files
+
+datas = [('core', 'core'), ('assets/flet-windows.zip', 'flet_desktop/app'), ('ARCHITECTURE.md', '.'), ('README.md', '.'), ('MEMORY.md', '.')]
+datas += collect_data_files('flet')
 
 
 a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
-    datas=[('core', 'core'), ('ARCHITECTURE.md', '.'), ('README.md', '.'), ('MEMORY.md', '.')],
+    datas=datas,
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
@@ -32,6 +36,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon=['assets/docustudio.ico'],
 )
 coll = COLLECT(
     exe,
