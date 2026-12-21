@@ -5189,7 +5189,7 @@ class App:
             self.delete_sheet(len(self.doc.sheets) - 1)
             self.active_sheet = 0
             self.render()
-            ok(f"excel: añadir/eliminar hoja ({sheet2_count_before} → {len(self.doc.sheets)})")
+            ok(f"excel: añadir/eliminar hoja ({sheet2_count_before} -> {len(self.doc.sheets)})")
         except Exception as exc:
             fail("excel", exc)
 
@@ -5217,7 +5217,7 @@ class App:
             if errors or count != len(EXPORT_FORMATS):
                 raise AssertionError(f"paquete incompleto: {count}/{len(EXPORT_FORMATS)} errores={errors}")
             files = sorted(p.name for p in pkg_dir.iterdir())
-            ok(f"paquete completo: {count} archivos → {', '.join(files)}")
+            ok(f"paquete completo: {count} archivos -> {', '.join(files)}")
         except Exception as exc:
             fail("paquete completo", exc)
 
