@@ -45,6 +45,20 @@ BANNED_CANONICAL: tuple[str, ...] = (
     "sinérgica",
     "en el dinámico mundo actual",
     "en el dinámico mundo",
+    "en el dinámico entorno",
+    "entorno tecnológico actual",
+    "es fundamental destacar",
+    "cabe señalar que",
+    "resulta imperativo subrayar",
+    "a través de un enfoque integral",
+    "sin precedentes",
+    "por otro lado",
+    "paradigmas tradicionales",
+    "ventaja competitiva sostenible",
+    "frente a los desafíos del",
+    "mercado contemporáneo",
+    "factor determinante",
+    "era digital",
     "cabe destacar",
     "en conclusión",
     "en resumen",
@@ -79,16 +93,19 @@ _FILLER_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
         "muletilla de cierre",
         re.compile(
             r"(?:,\s*)?\b(?:en\s+conclusi[oó]n|en\s+resumen|en\s+s[ií]ntesis|para\s+concluir|"
-            r"para\s+finalizar|en\s+definitiva|resumiendo)\s*[,:]?\s*",
+            r"para\s+finalizar|en\s+definitiva|en\s+[uú]ltima\s+instancia|resumiendo)\s*[,:]?\s*",
             re.IGNORECASE,
         ),
     ),
     (
         "muletilla de énfasis",
         re.compile(
-            r"(?:,\s*)?\b(?:cabe\s+destacar(?:\s+que)?|es\s+importante\s+destacar(?:\s+que)?|"
+            r"(?:,\s*)?\b(?:cabe\s+destacar(?:\s+que)?|cabe\s+se[ñn]alar(?:\s+que)?|"
+            r"es\s+importante\s+destacar(?:\s+que)?|es\s+fundamental\s+destacar(?:\s+que)?|"
+            r"resulta\s+imperativo\s+subrayar(?:\s+que)?|"
             r"es\s+crucial\s+destacar(?:\s+que)?|es\s+necesario\s+destacar(?:\s+que)?|"
             r"conviene\s+destacar(?:\s+que)?|conviene\s+se[ñn]alar(?:\s+que)?|"
+            r"por\s+otro\s+lado\s*[,:]?|"
             r"no\s+cabe\s+duda(?:\s+de)?\s+que|sin\s+lugar\s+a\s+dudas\s*,?|"
             r"sin\s+duda\s+alguna\s*,?)\s*",
             re.IGNORECASE,
@@ -97,7 +114,9 @@ _FILLER_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     (
         "muletilla de época",
         re.compile(
-            r"(?:,\s*)?\b(?:en\s+el\s+din[aá]mico\s+mundo\s+(?:actual|empresarial|de\s+hoy|laboral)|"
+            r"(?:,\s*)?\b(?:en\s+el\s+din[aá]mico\s+entorno(?:\s+tecnol[oó]gico)?\s+(?:actual|empresarial|de\s+hoy|laboral)|"
+            r"en\s+el\s+din[aá]mico\s+entorno|entorno\s+tecnol[oó]gico\s+actual|"
+            r"en\s+el\s+din[aá]mico\s+mundo\s+(?:actual|empresarial|de\s+hoy|laboral)|"
             r"en\s+el\s+mundo\s+actual|en\s+la\s+era\s+digital|en\s+la\s+era\s+actual|"
             r"en\s+los\s+tiempos\s+que\s+corren|en\s+el\s+panorama\s+actual)\s*[,:]?\s*",
             re.IGNORECASE,
@@ -128,6 +147,18 @@ _REPLACEMENTS: dict[str, str] = {
     "una gran variedad de": "varias",
     "por último pero no menos importante": "por último",
     "en última instancia": "al final",
+    "a través de un enfoque integral y sólido": "con un método claro",
+    "a través de un enfoque integral": "con un método claro",
+    "constituye un factor determinante para asegurar": "asegura",
+    "constituye un factor determinante para": "sirve para",
+    "factor determinante": "clave",
+    "ventaja competitiva sostenible": "ventaja real",
+    "frente a los desafíos del mercado contemporáneo": "ante el mercado actual",
+    "frente a los desafíos del": "ante los retos del",
+    "mercado contemporáneo": "mercado actual",
+    "paradigmas tradicionales": "métodos habituales",
+    "sin precedentes": "inusual",
+    "era digital": "actualidad",
     "de vanguardia": "avanzado",
     "soluciones innovadoras": "soluciones prácticas",
     "soluciones transformadoras": "soluciones prácticas",
@@ -175,6 +206,16 @@ _REPLACEMENTS: dict[str, str] = {
 }
 
 _WORD_CHARS = "0-9A-Za-zÁÉÍÓÚÜÑáéíóúüñ"
+_GERUND_SPLIT_RE = re.compile(
+    r",\s+(?:y\s+)?(permitiendo|garantizando(?:\s+as[ií])?|optimizando|asegurando)\s+",
+    re.IGNORECASE,
+)
+_GERUND_REWRITES: dict[str, str] = {
+    "permitiendo": ". Esto permite ",
+    "garantizando": ". Esto garantiza ",
+    "optimizando": ". Esto optimiza ",
+    "asegurando": ". Esto asegura ",
+}
 _REPLACEMENT_RE = re.compile(
     r"(?<![" + _WORD_CHARS + r"])(" + "|".join(re.escape(k) for k in sorted(_REPLACEMENTS, key=len, reverse=True)) + r")(?![" + _WORD_CHARS + r"])",
     re.IGNORECASE,
@@ -285,6 +326,15 @@ def clean_text(text: str, changes: list[str] | None = None, where: str = "") -> 
         return replacement
 
     text = _REPLACEMENT_RE.sub(_replace, text)
+
+    def _split_gerund(match: re.Match[str]) -> str:
+        raw_gerund = match.group(1).lower().split()[0]
+        rep = _GERUND_REWRITES.get(raw_gerund, ". Esto ")
+        if changes is not None:
+            changes.append(f"{where + ': ' if where else ''}oración dividida tras «{match.group(1)}»")
+        return rep
+
+    text = _GERUND_SPLIT_RE.sub(_split_gerund, text)
     text = _tidy_punctuation(text)
     text = _capitalize_sentences(text)
     return text.strip()
@@ -711,6 +761,35 @@ def find_ai_phrases(text: str) -> list[str]:
     return found
 
 
+_HEAVY_AI_PHRASES: set[str] = {
+    "en el dinámico entorno",
+    "entorno tecnológico actual",
+    "es fundamental destacar",
+    "cabe señalar que",
+    "resulta imperativo subrayar",
+    "a través de un enfoque integral",
+    "sin precedentes",
+    "por otro lado",
+    "en última instancia",
+    "paradigmas tradicionales",
+    "ventaja competitiva sostenible",
+    "frente a los desafíos del",
+    "mercado contemporáneo",
+    "en conclusión",
+    "factor determinante",
+    "era digital",
+    "en el dinámico mundo actual",
+    "en el dinámico mundo",
+    "cabe destacar",
+    "es importante destacar",
+}
+
+_TRAILING_GERUND_RE = re.compile(
+    r",\s+(?:y\s+)?(?:permitiendo|garantizando(?:\s+as[ií])?|optimizando|asegurando)\b",
+    re.IGNORECASE,
+)
+
+
 def analyze_ai_signals(text: str) -> dict[str, Any]:
     """Calcula un índice heurístico (0-100%) de señales típicas de texto generado por IA."""
     raw = (text or "").strip()
@@ -722,24 +801,31 @@ def analyze_ai_signals(text: str) -> dict[str, Any]:
     lowered = _fold(raw)
     cliches = find_ai_phrases(raw)
 
-    score = 0
+    # Base natural para texto limpio y variado (10% - 22%)
+    score = 14
     reasons: list[str] = []
 
-    # 1) Clichés corporativos y narrativos de IA
+    # 1) Clichés corporativos y narrativos de IA (sin techo artificial)
     if cliches:
-        pts = min(55, len(cliches) * 14)
+        pts = sum(15 if c in _HEAVY_AI_PHRASES else 12 for c in cliches)
         score += pts
         sample = ", ".join(cliches[:4]) + ("…" if len(cliches) > 4 else "")
         reasons.append(f"{len(cliches)} expresión(es) típica(s) de IA: {sample}")
 
-    # 2) Exceso de adverbios en -mente
+    # 2) Gerundios encadenados al final de frase (+8% cada uno)
+    gerund_hits = len(_TRAILING_GERUND_RE.findall(raw))
+    if gerund_hits:
+        score += gerund_hits * 8
+        reasons.append(f"Gerundios encadenados al final de frase ({gerund_hits})")
+
+    # 3) Exceso de adverbios en -mente
     mente = re.findall(r"\b[a-záéíóúüñ]{4,}mente\b", raw, re.IGNORECASE)
     mente_ratio = len(mente) / n_words
     if len(mente) >= 3 or (n_words >= 30 and mente_ratio >= 0.03):
         score += min(20, 8 + len(mente) * 3)
         reasons.append(f"Exceso de adverbios en -mente ({len(mente)})")
 
-    # 3) Densidad de conectores de molde
+    # 4) Densidad de conectores de molde
     conn_hits = 0
     for conn in _TEMPLATE_CONNECTORS:
         conn_hits += len(re.findall(r"\b" + re.escape(_fold(conn)) + r"\b", lowered))
@@ -747,23 +833,30 @@ def analyze_ai_signals(text: str) -> dict[str, Any]:
         score += min(18, 6 + conn_hits * 3)
         reasons.append(f"Alta densidad de conectores de molde ({conn_hits})")
 
-    # 4) Uniformidad de longitud de oraciones (baja variación / burstiness)
+    # 5) Uniformidad de longitud de oraciones (+15% a +25% si baja variación y sin frases cortas)
     sentences = [s.strip() for s in re.split(r"[.!?]+", raw) if len(s.strip().split()) >= 3]
-    if len(sentences) >= 4:
+    if len(sentences) >= 3:
         lengths = [len(s.split()) for s in sentences]
         mean = sum(lengths) / len(lengths)
-        if mean >= 8:
+        has_short = any(l < 10 for l in lengths)
+        if mean >= 16:
             variance = sum((x - mean) ** 2 for x in lengths) / len(lengths)
             std = variance ** 0.5
             cv = std / mean
-            if cv < 0.34:
-                score += 18
-                reasons.append("Ritmo muy uniforme entre oraciones (baja variación)")
-            elif cv < 0.45:
-                score += 10
-                reasons.append("Ritmo moderadamente uniforme entre oraciones")
+            if not has_short and cv < 0.35:
+                score += 22
+                reasons.append("Ritmo muy uniforme en oraciones largas sin frases cortas (< 10 palabras)")
+            elif not has_short and cv < 0.48:
+                score += 15
+                reasons.append("Oraciones largas uniformes sin pausas breves")
+        elif mean >= 14 and len(sentences) >= 4:
+            variance = sum((x - mean) ** 2 for x in lengths) / len(lengths)
+            std = variance ** 0.5
+            if std / mean < 0.30 and not has_short:
+                score += 15
+                reasons.append("Ritmo uniforme entre oraciones")
 
-    # 5) Guiones largos (—) frecuentes
+    # 6) Guiones largos (—) frecuentes
     em_dashes = raw.count("—")
     if em_dashes >= 2:
         score += min(15, em_dashes * 5)

@@ -106,6 +106,40 @@ class AntiIATests(unittest.TestCase):
         self.assertLess(res["signals_after"]["score"], sig["score"])
         self.assertEqual(res["remaining_issues"], [])
 
+    def test_calibracion_natural_vs_robotico_ia(self) -> None:
+        natural = (
+            "Ayer tuvimos que reiniciar el router de la oficina porque se cayó dos veces seguidas. "
+            "Al principio pensé que era el cable de red, pero no. "
+            "Llamamos a soporte técnico y nos dijeron que había una falla en la zona. "
+            "A las tres volvió la conexión y pudimos enviar los pedidos pendientes."
+        )
+        robotico = (
+            "En el dinámico entorno tecnológico actual, es fundamental destacar que la adopción "
+            "de herramientas digitales constituye un factor determinante para asegurar una ventaja "
+            "competitiva sostenible frente a los desafíos del mercado contemporáneo. "
+            "Cabe señalar que, a través de un enfoque integral y sólido, las organizaciones logran "
+            "transformar sus paradigmas tradicionales, permitiendo optimizar los flujos de trabajo "
+            "y garantizando así una eficiencia operativa sin precedentes. "
+            "Por otro lado, resulta imperativo subrayar que la era digital exige soluciones de "
+            "vanguardia, asegurando la continuidad del negocio. "
+            "En última instancia, en conclusión, estas estrategias marcan la diferencia."
+        )
+        sig_natural = anti_ia.analyze_ai_signals(natural)
+        self.assertLessEqual(sig_natural["score"], 25)
+        self.assertEqual(sig_natural["level"], "Bajo")
+
+        sig_robotico = anti_ia.analyze_ai_signals(robotico)
+        self.assertGreaterEqual(sig_robotico["score"], 80)
+        self.assertEqual(sig_robotico["level"], "Alto")
+
+        res = anti_ia.process_free_text(robotico, mode="clean")
+        self.assertLessEqual(res["signals_after"]["score"], 25)
+        self.assertNotIn("en el dinámico entorno", res["cleaned_text"].lower())
+        self.assertNotIn("cabe señalar que", res["cleaned_text"].lower())
+        self.assertNotIn("resulta imperativo subrayar", res["cleaned_text"].lower())
+        self.assertNotIn("en última instancia", res["cleaned_text"].lower())
+        self.assertNotIn("en conclusión", res["cleaned_text"].lower())
+
 
 class PrivacyTests(unittest.TestCase):
     def test_claves_recuerdo_opcional(self) -> None:

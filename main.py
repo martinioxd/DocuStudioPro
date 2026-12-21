@@ -3254,21 +3254,22 @@ class App:
         )
         left_card = self.card(ft.Column(left_children, spacing=12), expand=1)
 
-        if self.texto_output.strip() and not out_banned and out_score < 25:
+        orig_suffix = f" (antes {in_score}%)" if self.texto_raw.strip() else ""
+        if self.texto_output.strip() and not out_banned and out_score <= 25:
             out_badge = ft.Container(
                 bgcolor=U["success_bg"],
                 border_radius=12,
                 padding=ft.Padding.symmetric(horizontal=10, vertical=4),
                 border=ft.Border.all(1, U["success"]),
-                content=ft.Text(f"Limpio · IA {out_score}% · {out_words} pal.", size=11, weight=ft.FontWeight.W_600, color=U["success"]),
+                content=ft.Text(f"Limpio · IA {out_score}%{orig_suffix} · {out_words} pal.", size=11, weight=ft.FontWeight.W_600, color=U["success"]),
             )
-        elif self.texto_output.strip() and (out_banned or out_score >= 25):
+        elif self.texto_output.strip() and (out_banned or out_score > 25):
             out_badge = ft.Container(
                 bgcolor=U["warning_bg"],
                 border_radius=12,
                 padding=ft.Padding.symmetric(horizontal=10, vertical=4),
                 border=ft.Border.all(1, U["warning"]),
-                content=ft.Text(f"IA {out_score}% · {out_words} pal.", size=11, weight=ft.FontWeight.W_600, color=U["warning"]),
+                content=ft.Text(f"IA {out_score}%{orig_suffix} · {out_words} pal.", size=11, weight=ft.FontWeight.W_600, color=U["warning"]),
             )
         else:
             out_badge = ft.Container(
