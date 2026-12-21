@@ -8,6 +8,14 @@
 
 ---
 
+## 📥 Descarga rápida para Windows (Sin instalar Python ni programas extra)
+
+1. Entra a la **[página de descargas (Releases v1.0.0)](https://github.com)** y haz clic en **DocuStudioPro-Windows.zip**.
+2. Haz clic derecho sobre el archivo descargado y selecciona **Extraer todo...**.
+3. Abre la carpeta extraída y haz doble clic en **DocuStudio Pro.exe** *(si Windows muestra una alerta de SmartScreen, haz clic en **Más información** → **Ejecutar de todas formas**)*.
+
+---
+
 AplicaciÃ³n de escritorio portable para Windows que crea, edita y exporta documentos ejecutivos editables sin necesitar Office instalado.
 
 Escribes un brief, eliges enfoque, tono y paleta, y la app monta un documento con portada, secciones, tablas, grÃ¡ficos y hojas de cÃ¡lculo. Antes de exportar puedes retocarlo todo en un editor visual. La salida son archivos reales y editables: `.pptx`, `.docx`, `.xlsx` y `.pdf`.
@@ -181,4 +189,5 @@ uninstall.ps1            Desinstala la copia local, accesos directos y ajustes
 ARCHITECTURE.md          Diagramas de arquitectura y flujo
 MEMORY.md                Registro breve de cambios del proyecto
 ```
+
 
