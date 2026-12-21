@@ -1,4 +1,4 @@
-﻿# DocuStudio Pro
+# DocuStudio Pro
 
 ## 📥 Descarga rápida para Windows (Sin instalar Python ni programas extra)
 
@@ -189,5 +189,4 @@ uninstall.ps1            Desinstala la copia local, accesos directos y ajustes
 ARCHITECTURE.md          Diagramas de arquitectura y flujo
 MEMORY.md                Registro breve de cambios del proyecto
 ```
-
 
