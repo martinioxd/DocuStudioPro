@@ -187,3 +187,4 @@ MEMORY.md                Registro breve de cambios del proyecto
 
 
 
+
