@@ -184,3 +184,4 @@ ARCHITECTURE.md          Diagramas de arquitectura y flujo
 MEMORY.md                Registro breve de cambios del proyecto
 ```
 
+
